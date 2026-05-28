@@ -90,7 +90,13 @@ pub const Discovery = struct {
 
         while (true) {
             self.discovery_client_handle_conn(addr, node_id) catch |err| {
+                if (err == error.Canceled) {
+                    break;
+                }
                 std.log.err("Failed to chatter: {}", .{err});
+            };
+            std.Io.sleep(self.io, std.Io.Duration.fromSeconds(2), std.Io.Clock.cpu_process) catch {
+                break;
             };
         }
     }
@@ -112,10 +118,18 @@ pub const Discovery = struct {
 
     fn discovery_server(self: *Discovery) void {
         const addr = std.Io.net.IpAddress.parse("0.0.0.0", DISCOVERY_PORT) catch @panic("Failed to parse default route IP address.");
-        var server = addr.listen(self.io, .{ .reuse_address = true }) catch @panic("Failed to start discovery server.");
+        var server = addr.listen(self.io, .{ .reuse_address = true }) catch |err| {
+            if (err == error.Canceled) {
+                return;
+            }
+            @panic("Failed to start discovery server.");
+        };
         defer server.deinit(self.io);
         while (true) {
             const conn = server.accept(self.io) catch |err| {
+                if (err == error.Canceled) {
+                    break;
+                }
                 std.log.err("Failed to accept connection: {}", .{err});
                 continue;
             };
