@@ -174,11 +174,13 @@ pub const Discovery = struct {
     pub const PeerIterator = struct {
         pub fn next(self: *PeerIterator) ?NodeID {
             _ = self; // autofix
+            return null;
         }
     };
 
     pub fn peers(self: *const Discovery) PeerIterator {
         _ = self; // autofix
+        return PeerIterator{};
     }
 
     pub fn dial(self: *const Discovery, peer: NodeID) *Stream {
