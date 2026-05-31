@@ -9,8 +9,9 @@ pub fn main(init: std.process.Init) !void {
 
     while (true) {
         var peers = d.peers();
+        defer 
         while (peers.next()) |node_id| {
-            _ = node_id; // autofix
+            std.log.info("Connected to: {}\n", .{node_id.uuid6});
         }
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.cpu_process);
     }

@@ -172,15 +172,36 @@ pub const Discovery = struct {
     }
 
     pub const PeerIterator = struct {
+        allocator: std.mem.Allocator,
+        index: usize,
+        node_ids: []const NodeID,
+
+        pub fn free(self: *PeerIterator) void {
+            self.allocator.free(self.node_ids);
+        }
+
         pub fn next(self: *PeerIterator) ?NodeID {
-            _ = self; // autofix
-            return null;
+            if (self.index == self.node_ids.len) {
+                return null;
+            }
+            const node_id = self.node_ids[self.index];
+            self.index += 1;
+            return node_id;
         }
     };
 
-    pub fn peers(self: *const Discovery) PeerIterator {
-        _ = self; // autofix
-        return PeerIterator{};
+    pub fn peers(self: *const Discovery, allocator: std.mem.Allocator) PeerIterator {
+        self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var node_ids = try allocator.alloc(NodeID, self.peer_list.items.len);
+        for (0.., self.peer_list.items) |i, peer| {
+            node_ids[i] = peer.node_id;
+        }
+        return PeerIterator{
+            .allocator = allocator,
+            .index = 0,
+            .node_ids = node_ids,
+        };
     }
 
     pub fn dial(self: *const Discovery, peer: NodeID) *Stream {
