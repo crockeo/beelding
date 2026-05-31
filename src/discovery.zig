@@ -1,7 +1,5 @@
 const std = @import("std");
 
-// MISSION: Migrate discovery to be dgrams.
-
 /// A Stream is an abstraction over a bi-directional reader/writer,
 /// which can be backed by any transport layer (e.g. TCP).
 pub const Stream = struct {
@@ -13,17 +11,17 @@ pub const Stream = struct {
 pub const NodeID = struct {
     uuid6: u128,
 
-    fn as_buf(self: NodeID) [16]u8 {
+    pub fn as_buf(self: NodeID) [16]u8 {
         var buf: [16]u8 = undefined;
         std.mem.writeInt(u128, &buf, self.uuid6, .little);
         return buf;
     }
 
-    fn eql(self: NodeID, other: NodeID) bool {
+    pub fn eql(self: NodeID, other: NodeID) bool {
         return self.uuid6 == other.uuid6;
     }
 
-    fn from_buf(buf: []const u8) NodeID {
+    pub fn from_buf(buf: []const u8) NodeID {
         const sized_buf = buf[0..16];
         return NodeID{ .uuid6 = std.mem.readInt(u128, sized_buf, .little) };
     }
@@ -86,10 +84,11 @@ pub const Discovery = struct {
     discovery_server_fut: std.Io.Future(void),
     io: std.Io,
     mutex: std.Io.Mutex,
+    node_id: NodeID,
     peer_list: std.ArrayList(Peer),
     socket: std.Io.net.Socket,
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io) !*Discovery {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, node_id: NodeID) !*Discovery {
         const self = try allocator.create(Discovery);
         errdefer self.allocator.destroy(self);
 
@@ -99,6 +98,7 @@ pub const Discovery = struct {
             .discovery_server_fut = undefined,
             .io = io,
             .mutex = .init,
+            .node_id = node_id,
             .peer_list = .empty,
             .socket = undefined,
         };
@@ -111,6 +111,7 @@ pub const Discovery = struct {
             break :blk try addr.bind(io, .{
                 .allow_broadcast = true,
                 .mode = .dgram,
+                .protocol = .udp,
             });
         };
         errdefer self.socket.close(io);
@@ -134,14 +135,8 @@ pub const Discovery = struct {
             .port = DISCOVERY_PORT,
         } };
 
-        const node_id = blk: {
-            var buf: [16]u8 = undefined;
-            std.Io.random(self.io, &buf);
-            break :blk NodeID.from_buf(&buf);
-        };
-
         while (true) {
-            const data = (DiscoveryPacket{ .node_id = node_id }).to_buf();
+            const data = (DiscoveryPacket{ .node_id = self.node_id }).to_buf();
             self.socket.send(self.io, &addr, &data) catch |err| {
                 if (err == std.Io.Cancelable.Canceled) {
                     break;
@@ -168,6 +163,10 @@ pub const Discovery = struct {
                 std.log.err("Failed to parse DiscoveryPacket: {}", .{err});
                 continue;
             };
+            if (packet.node_id.eql(self.node_id)) {
+                continue;
+            }
+
             _ = self.io.concurrent(Discovery.discovery_server_handle_message, .{ self, msg.from, packet }) catch {
                 // TODO: maybe port this to run serially, if we're in an IO context
                 // which does not let us run concurrently.
@@ -181,9 +180,10 @@ pub const Discovery = struct {
         sender: std.Io.net.IpAddress,
         packet: DiscoveryPacket,
     ) !void {
-        _ = sender;
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+
+        std.log.info("{}", .{sender});
 
         for (self.peer_list.items) |*peer| {
             if (peer.node_id.eql(packet.node_id)) {
