@@ -1,5 +1,7 @@
 const std = @import("std");
 
+// MISSION: Migrate discovery to be dgrams.
+
 /// A Stream is an abstraction over a bi-directional reader/writer,
 /// which can be backed by any transport layer (e.g. TCP).
 pub const Stream = struct {
@@ -21,7 +23,7 @@ pub const NodeID = struct {
         return self.uuid6 == other.uuid6;
     }
 
-    fn from_buf(buf: []u8) NodeID {
+    fn from_buf(buf: []const u8) NodeID {
         const sized_buf = buf[0..16];
         return NodeID{ .uuid6 = std.mem.readInt(u128, sized_buf, .little) };
     }
@@ -47,6 +49,36 @@ const MAGIC_BYTES = [_]u8{
     244, 241, 233, 78,  34,  150, 250, 54,
 };
 
+const DiscoveryPacket = struct {
+    const WIDTH = MAGIC_BYTES.len + @sizeOf(NodeID);
+
+    node_id: NodeID,
+
+    fn from_buf(buf: []const u8) !DiscoveryPacket {
+        if (buf.len != DiscoveryPacket.WIDTH) {
+            return error.InvalidDiscoveryPacket;
+        }
+        if (!std.mem.eql(u8, buf[0..MAGIC_BYTES.len], &MAGIC_BYTES)) {
+            return error.InvalidDiscoveryPacket;
+        }
+        return .{
+            .node_id = NodeID.from_buf(
+                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(NodeID)],
+            ),
+        };
+    }
+
+    fn to_buf(self: DiscoveryPacket) [DiscoveryPacket.WIDTH]u8 {
+        var buf: [DiscoveryPacket.WIDTH]u8 = undefined;
+        {
+            var our_writer = std.Io.Writer.fixed(&buf);
+            _ = our_writer.write(&MAGIC_BYTES) catch unreachable;
+            _ = our_writer.write(&self.node_id.as_buf()) catch unreachable;
+        }
+        return buf;
+    }
+};
+
 /// Discovery provides the interface to discover peers on the network.
 pub const Discovery = struct {
     allocator: std.mem.Allocator,
@@ -55,10 +87,12 @@ pub const Discovery = struct {
     io: std.Io,
     mutex: std.Io.Mutex,
     peer_list: std.ArrayList(Peer),
+    socket: std.Io.net.Socket,
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io) error{ ConcurrencyUnavailable, OutOfMemory }!*Discovery {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io) !*Discovery {
         const self = try allocator.create(Discovery);
         errdefer self.allocator.destroy(self);
+
         self.* = .{
             .allocator = allocator,
             .discovery_client_fut = undefined,
@@ -66,7 +100,21 @@ pub const Discovery = struct {
             .io = io,
             .mutex = .init,
             .peer_list = .empty,
+            .socket = undefined,
         };
+
+        self.socket = blk: {
+            const addr = std.Io.net.IpAddress{ .ip4 = .{
+                .bytes = .{ 0, 0, 0, 0 },
+                .port = DISCOVERY_PORT,
+            } };
+            break :blk try addr.bind(io, .{
+                .allow_broadcast = true,
+                .mode = .dgram,
+            });
+        };
+        errdefer self.socket.close(io);
+
         self.discovery_client_fut = try io.concurrent(Discovery.discovery_client, .{self});
         self.discovery_server_fut = try io.concurrent(Discovery.discovery_server, .{self});
         return self;
@@ -75,12 +123,16 @@ pub const Discovery = struct {
     pub fn deinit(self: *Discovery) void {
         self.discovery_client_fut.cancel(self.io);
         self.discovery_server_fut.cancel(self.io);
+        self.socket.close(self.io);
         self.peer_list.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
     fn discovery_client(self: *Discovery) void {
-        const addr = std.Io.net.IpAddress.parse("255.255.255.255", DISCOVERY_PORT) catch @panic("Failed to parse broadcast IP address");
+        const addr = std.Io.net.IpAddress{ .ip4 = std.Io.net.Ip4Address{
+            .bytes = .{ 255, 255, 255, 255 },
+            .port = DISCOVERY_PORT,
+        } };
 
         const node_id = blk: {
             var buf: [16]u8 = undefined;
@@ -89,8 +141,9 @@ pub const Discovery = struct {
         };
 
         while (true) {
-            self.discovery_client_handle_conn(addr, node_id) catch |err| {
-                if (err == error.Canceled) {
+            const data = (DiscoveryPacket{ .node_id = node_id }).to_buf();
+            self.socket.send(self.io, &addr, &data) catch |err| {
+                if (err == std.Io.Cancelable.Canceled) {
                     break;
                 }
                 std.log.err("Failed to chatter: {}", .{err});
@@ -101,39 +154,21 @@ pub const Discovery = struct {
         }
     }
 
-    fn discovery_client_handle_conn(
-        self: *Discovery,
-        addr: std.Io.net.IpAddress,
-        node_id: NodeID,
-    ) !void {
-        var conn = try addr.connect(self.io, .{ .mode = .stream });
-        defer conn.close(self.io);
-
-        var conn_buf: [512]u8 = undefined;
-        var writer = conn.writer(self.io, &conn_buf);
-        _ = try writer.interface.write(&MAGIC_BYTES);
-        _ = try writer.interface.write(&node_id.as_buf());
-        try writer.interface.flush();
-    }
-
     fn discovery_server(self: *Discovery) void {
-        const addr = std.Io.net.IpAddress.parse("0.0.0.0", DISCOVERY_PORT) catch @panic("Failed to parse default route IP address.");
-        var server = addr.listen(self.io, .{ .reuse_address = true }) catch |err| {
-            if (err == error.Canceled) {
-                return;
-            }
-            @panic("Failed to start discovery server.");
-        };
-        defer server.deinit(self.io);
+        var recv_buf: [DiscoveryPacket.WIDTH]u8 = undefined;
         while (true) {
-            const conn = server.accept(self.io) catch |err| {
-                if (err == error.Canceled) {
+            const msg = self.socket.receive(self.io, &recv_buf) catch |err| {
+                if (err == std.Io.Cancelable.Canceled) {
                     break;
                 }
-                std.log.err("Failed to accept connection: {}", .{err});
+                std.log.err("Failed to read datagram: {}", .{err});
                 continue;
             };
-            _ = self.io.concurrent(Discovery.discovery_server_handle_conn, .{ self, conn }) catch {
+            const packet = DiscoveryPacket.from_buf(msg.data) catch |err| {
+                std.log.err("Failed to parse DiscoveryPacket: {}", .{err});
+                continue;
+            };
+            _ = self.io.concurrent(Discovery.discovery_server_handle_message, .{ self, msg.from, packet }) catch {
                 // TODO: maybe port this to run serially, if we're in an IO context
                 // which does not let us run concurrently.
                 @panic("Unable to start concurrent request.");
@@ -141,32 +176,23 @@ pub const Discovery = struct {
         }
     }
 
-    fn discovery_server_handle_conn(self: *Discovery, conn: std.Io.net.Stream) !void {
-        defer conn.close(self.io);
-
-        var conn_buf: [512]u8 = undefined;
-        var reader = conn.reader(self.io, &conn_buf);
-
-        const magic_bytes = try reader.interface.peek(MAGIC_BYTES.len);
-        if (!std.mem.eql(u8, magic_bytes, &MAGIC_BYTES)) {
-            return;
-        }
-        reader.interface.toss(magic_bytes.len);
-
-        const node_id_bytes = try reader.interface.peek(@sizeOf(NodeID));
-        const node_id = NodeID.from_buf(node_id_bytes[0..16]);
-
+    fn discovery_server_handle_message(
+        self: *Discovery,
+        sender: std.Io.net.IpAddress,
+        packet: DiscoveryPacket,
+    ) !void {
+        _ = sender;
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
 
         for (self.peer_list.items) |*peer| {
-            if (peer.node_id.eql(node_id)) {
+            if (peer.node_id.eql(packet.node_id)) {
                 peer.last_acked = std.Io.Clock.cpu_process.now(self.io);
                 return;
             }
         }
         try self.peer_list.append(self.allocator, .{
-            .node_id = node_id,
+            .node_id = packet.node_id,
             .last_acked = std.Io.Clock.cpu_process.now(self.io),
         });
     }
@@ -176,7 +202,7 @@ pub const Discovery = struct {
         index: usize,
         node_ids: []const NodeID,
 
-        pub fn free(self: *PeerIterator) void {
+        pub fn deinit(self: *PeerIterator) void {
             self.allocator.free(self.node_ids);
         }
 
@@ -190,8 +216,8 @@ pub const Discovery = struct {
         }
     };
 
-    pub fn peers(self: *const Discovery, allocator: std.mem.Allocator) PeerIterator {
-        self.mutex.lock(self.io);
+    pub fn peers(self: *Discovery, allocator: std.mem.Allocator) !PeerIterator {
+        try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
         var node_ids = try allocator.alloc(NodeID, self.peer_list.items.len);
         for (0.., self.peer_list.items) |i, peer| {

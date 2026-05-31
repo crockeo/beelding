@@ -8,10 +8,10 @@ pub fn main(init: std.process.Init) !void {
     defer d.deinit();
 
     while (true) {
-        var peers = d.peers();
-        defer 
+        var peers = try d.peers(init.gpa);
+        defer peers.deinit();
         while (peers.next()) |node_id| {
-            std.log.info("Connected to: {}\n", .{node_id.uuid6});
+            std.log.info("Connected to: {}", .{node_id.uuid6});
         }
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.cpu_process);
     }
