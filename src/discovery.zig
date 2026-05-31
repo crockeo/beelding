@@ -144,7 +144,7 @@ pub const Discovery = struct {
                 }
                 std.log.err("Failed to chatter: {}", .{err});
             };
-            std.Io.sleep(self.io, std.Io.Duration.fromSeconds(2), std.Io.Clock.cpu_process) catch {
+            std.Io.sleep(self.io, std.Io.Duration.fromSeconds(2), std.Io.Clock.awake) catch {
                 break;
             };
         }
@@ -188,13 +188,13 @@ pub const Discovery = struct {
 
         for (self.peer_list.items) |*peer| {
             if (peer.node_id.eql(packet.node_id)) {
-                peer.last_acked = std.Io.Clock.cpu_process.now(self.io);
+                peer.last_acked = std.Io.Clock.awake.now(self.io);
                 return;
             }
         }
         try self.peer_list.append(self.allocator, .{
             .node_id = packet.node_id,
-            .last_acked = std.Io.Clock.cpu_process.now(self.io),
+            .last_acked = std.Io.Clock.awake.now(self.io),
         });
     }
 
