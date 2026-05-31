@@ -14,11 +14,14 @@ pub fn main(init: std.process.Init) !void {
     defer d.deinit();
 
     while (true) {
-        var peers = try d.peers(init.gpa);
-        defer peers.deinit();
-        while (peers.next()) |peer_node_id| {
+        const peers = try d.peers(init.gpa);
+        defer init.gpa.free(peers);
+
+        std.log.info("--- Peers", .{});
+        for (peers) |peer_node_id| {
             std.log.info("Connected to: {}", .{peer_node_id.uuid6});
         }
+        std.log.info("--- End Peers", .{});
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.cpu_process);
     }
 }
