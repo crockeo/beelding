@@ -5,8 +5,21 @@ const discovery = @import("discovery.zig");
 const tailscale = @import("tailscale.zig");
 
 pub fn main(init: std.process.Init) !void {
-    const tailscale_peers = try tailscale.discover_tailscale_peers(init.gpa, init.io);
-    defer init.gpa.free(tailscale_peers);
+    // TODO: clean this up. mostly just did this to see if i could have this kind of representation.
+    // would much rather have this be managed by some struct
+    var is_managed: bool = undefined;
+    var tailscale_peers: []const Io.net.IpAddress = undefined;
+    is_managed, tailscale_peers = blk: {
+        const peers = tailscale.discover_tailscale_peers(init.gpa, init.io) catch {
+            break :blk .{ false, &.{} };
+        };
+        break :blk .{ true, peers };
+    };
+    defer {
+        if (is_managed) {
+            init.gpa.free(tailscale_peers);
+        }
+    }
 
     const node_id = blk: {
         var buf: [16]u8 = undefined;
