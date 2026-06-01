@@ -5,7 +5,8 @@ const discovery = @import("discovery.zig");
 const tailscale = @import("tailscale.zig");
 
 pub fn main(init: std.process.Init) !void {
-    try tailscale.discover_tailscale_peers(init.gpa, init.io);
+    const tailscale_peers = try tailscale.discover_tailscale_peers(init.gpa, init.io);
+    defer init.gpa.free(tailscale_peers);
 
     const node_id = blk: {
         var buf: [16]u8 = undefined;
@@ -13,11 +14,11 @@ pub fn main(init: std.process.Init) !void {
         break :blk discovery.NodeID.from_buf(&buf);
     };
 
-    var d = try discovery.Discovery.init(init.gpa, init.io, node_id);
-    defer d.deinit();
+    var disc = try discovery.Discovery.init(init.gpa, init.io, node_id, tailscale_peers);
+    defer disc.deinit();
 
     while (true) {
-        const peers = try d.peers(init.gpa);
+        const peers = try disc.peers(init.gpa);
         defer init.gpa.free(peers);
 
         std.log.info("--- Peers", .{});

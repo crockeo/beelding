@@ -1,6 +1,8 @@
 const std = @import("std");
 const Io = std.Io;
 
+const constants = @import("constants.zig");
+
 const TailscaleStatusPeer = struct {
     TailscaleIPs: []const []const u8,
 };
@@ -12,7 +14,7 @@ const TailscaleStatus = struct {
 // TODO: build a module to integrate with tailscale
 // so that we can discover peers who are on the other side
 // of a tailscale network
-pub fn discover_tailscale_peers(allocator: std.mem.Allocator, io: Io) !void {
+pub fn discover_tailscale_peers(allocator: std.mem.Allocator, io: Io) ![]const Io.net.IpAddress {
     // TODO: prefer to do this through the UDS if it exists.
     //
     // Linux = /var/run/tailscale/tailscaled.socket
@@ -51,9 +53,22 @@ pub fn discover_tailscale_peers(allocator: std.mem.Allocator, io: Io) !void {
         buf,
         .{ .ignore_unknown_fields = true },
     );
-    const term = try proc.wait(io);
+    _ = try proc.wait(io);
 
-    std.debug.print("{}\n", .{status});
+    var peers = try allocator.alloc(Io.net.IpAddress, status.Peer.map.count());
+    errdefer allocator.free(peers);
 
-    _ = term;
+    var i: usize = 0;
+    for (status.Peer.map.values()) |peer| {
+        // TODO: support ipv6 here.
+        // i'm just going ipv4 across the board
+        // but we *should* probably try ipv6 with ipv4 fallback
+        for (peer.TailscaleIPs) |peer_ip_str| {
+            const peer_ip = Io.net.Ip4Address.parse(peer_ip_str, constants.DISCOVERY_PORT) catch continue;
+            peers[i] = .{ .ip4 = peer_ip };
+            i += 1;
+            break;
+        }
+    }
+    return peers[0..i];
 }
