@@ -1,5 +1,7 @@
 const std = @import("std");
 
+// TODO: consider authenticating discovery
+
 /// A Stream is an abstraction over a bi-directional reader/writer,
 /// which can be backed by any transport layer (e.g. TCP).
 pub const Stream = struct {
@@ -186,6 +188,7 @@ pub const Discovery = struct {
 
         std.log.info("{}", .{sender});
 
+        // TODO: expire peers somehow (haven't reached out in a long time? can't reach them?)
         for (self.peer_list.items) |*peer| {
             if (peer.node_id.eql(packet.node_id)) {
                 peer.last_acked = std.Io.Clock.awake.now(self.io);
@@ -198,6 +201,7 @@ pub const Discovery = struct {
         });
     }
 
+    // TODO: publish the IP addresses of peers
     pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const NodeID {
         var node_ids = try allocator.alloc(NodeID, self.peer_list.items.len);
         errdefer allocator.free(node_ids);
@@ -211,10 +215,5 @@ pub const Discovery = struct {
         }
 
         return node_ids;
-    }
-
-    pub fn dial(self: *const Discovery, peer: NodeID) *Stream {
-        _ = self; // autofix
-        _ = peer; // autofix
     }
 };

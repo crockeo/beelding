@@ -2,8 +2,11 @@ const std = @import("std");
 const Io = std.Io;
 
 const discovery = @import("discovery.zig");
+const tailscale = @import("tailscale.zig");
 
 pub fn main(init: std.process.Init) !void {
+    try tailscale.discover_tailscale_peers(init.gpa, init.io);
+
     const node_id = blk: {
         var buf: [16]u8 = undefined;
         std.Io.random(init.io, &buf);
