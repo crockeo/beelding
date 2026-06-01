@@ -1,33 +1,34 @@
 const std = @import("std");
 const Io = std.Io;
 
+const constants = @import("constants.zig");
 const discovery = @import("discovery.zig");
-const tailscale = @import("tailscale.zig");
+const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
+const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
 pub fn main(init: std.process.Init) !void {
-    // TODO: clean this up. mostly just did this to see if i could have this kind of representation.
-    // would much rather have this be managed by some struct
-    var is_managed: bool = undefined;
-    var tailscale_peers: []const Io.net.IpAddress = undefined;
-    is_managed, tailscale_peers = blk: {
-        const peers = tailscale.discover_tailscale_peers(init.gpa, init.io) catch {
-            break :blk .{ false, &.{} };
-        };
-        break :blk .{ true, peers };
-    };
-    defer {
-        if (is_managed) {
-            init.gpa.free(tailscale_peers);
-        }
-    }
-
     const node_id = blk: {
         var buf: [16]u8 = undefined;
         std.Io.random(init.io, &buf);
         break :blk discovery.NodeID.from_buf(&buf);
     };
 
-    var disc = try discovery.Discovery.init(init.gpa, init.io, node_id, tailscale_peers);
+    var static_peer_provider = blk: {
+        const broadcast_addr = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address{
+            .bytes = .{ 255, 255, 255, 255 },
+            .port = constants.DISCOVERY_PORT,
+        } };
+        break :blk StaticPeerProvider{ .ips = &.{broadcast_addr} };
+    };
+    var tailwind_peer_provider = try TailscalePeerProvider.init(init.gpa, init.io);
+    defer tailwind_peer_provider.deinit();
+
+    const peer_providers = &.{
+        &static_peer_provider.peer_provider,
+        &tailwind_peer_provider.peer_provider,
+    };
+
+    var disc = try discovery.Discovery.init(init.gpa, init.io, node_id, peer_providers);
     defer disc.deinit();
 
     while (true) {
