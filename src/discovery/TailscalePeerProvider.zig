@@ -93,15 +93,13 @@ fn populate_peers_impl(self: *TailscalePeerProvider) !void {
     );
     _ = try proc.wait(self.io);
 
-    var new_tailscale_peers = try self.allocator.alloc(Io.net.IpAddress, status.Peer.map.count());
-    errdefer self.allocator.free(new_tailscale_peers);
+    var new_tailscale_peers = std.ArrayList(Io.net.IpAddress).empty;
+    errdefer new_tailscale_peers.deinit(self.allocator);
 
-    var i: usize = 0;
     for (status.Peer.map.values()) |peer| {
         for (peer.TailscaleIPs) |peer_ip_str| {
             const peer_ip = Io.net.IpAddress.parse(peer_ip_str, constants.DISCOVERY_PORT) catch continue;
-            new_tailscale_peers[i] = peer_ip;
-            i += 1;
+            try new_tailscale_peers.append(self.allocator, peer_ip);
             break;
         }
     }
@@ -113,19 +111,17 @@ fn populate_peers_impl(self: *TailscalePeerProvider) !void {
         self.allocator.free(self.tailscale_peers);
     }
 
-    if (new_tailscale_peers.len == 0) {
-        self.allocator.free(new_tailscale_peers);
+    if (new_tailscale_peers.items.len == 0) {
+        new_tailscale_peers.deinit(self.allocator);
         self.tailscale_peers = &.{};
     } else {
-        self.tailscale_peers = new_tailscale_peers;
+        self.tailscale_peers = try new_tailscale_peers.toOwnedSlice(self.allocator);
     }
 }
 
 fn peers(p: *PeerProvider, allocator: std.mem.Allocator) PeerProvider.Error![]const Io.net.IpAddress {
     const self: *TailscalePeerProvider = @fieldParentPtr("peer_provider", p);
-    self.mutex.lock(self.io) catch return PeerProvider.Error.PeerLookupFailed;
+    try self.mutex.lock(self.io);
     defer self.mutex.unlock(self.io);
-    return allocator.dupe(Io.net.IpAddress, self.tailscale_peers) catch {
-        return PeerProvider.Error.PeerLookupFailed;
-    };
+    return try allocator.dupe(Io.net.IpAddress, self.tailscale_peers);
 }

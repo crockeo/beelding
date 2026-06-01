@@ -13,7 +13,5 @@ ips: []const Io.net.IpAddress,
 
 fn peers(p: *PeerProvider, allocator: std.mem.Allocator) PeerProvider.Error![]const Io.net.IpAddress {
     const self: *const StaticPeerProvider = @fieldParentPtr("peer_provider", p);
-    return allocator.dupe(Io.net.IpAddress, self.ips) catch {
-        return PeerProvider.Error.PeerLookupFailed;
-    };
+    return try allocator.dupe(Io.net.IpAddress, self.ips);
 }

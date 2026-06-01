@@ -20,12 +20,12 @@ pub fn main(init: std.process.Init) !void {
         } };
         break :blk StaticPeerProvider{ .ips = &.{broadcast_addr} };
     };
-    var tailwind_peer_provider = try TailscalePeerProvider.init(init.gpa, init.io);
-    defer tailwind_peer_provider.deinit();
+    var tailscale_peer_provider = try TailscalePeerProvider.init(init.gpa, init.io);
+    defer tailscale_peer_provider.deinit();
 
     const peer_providers = &.{
         &static_peer_provider.peer_provider,
-        &tailwind_peer_provider.peer_provider,
+        &tailscale_peer_provider.peer_provider,
     };
 
     var disc = try discovery.Discovery.init(init.gpa, init.io, node_id, peer_providers);
