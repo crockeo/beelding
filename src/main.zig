@@ -8,7 +8,7 @@ const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
 const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
 pub fn main(init: std.process.Init) !void {
-    const node_id = UUID.v7(init.io);
+    const node_id = try load_node_id(init.io);
     std.log.info("Our node ID: {s}", .{node_id.as_string()});
 
     var static_peer_provider = blk: {
@@ -40,6 +40,36 @@ pub fn main(init: std.process.Init) !void {
         std.log.info("--- End Peers", .{});
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.awake);
     }
+}
+
+fn load_node_id(io: Io) !UUID {
+    const cwd = Io.Dir.cwd();
+    blk: {
+        var file = cwd.openFile(io, ".node-id", .{ .mode = .read_only }) catch |err| {
+            if (err == Io.File.OpenError.FileNotFound) {
+                break :blk;
+            }
+            return err;
+        };
+        defer file.close(io);
+
+        var read_buf: [UUID.SIZE]u8 = undefined;
+        var reader = file.reader(io, &read_buf);
+        const bytes = (try reader.interface.take(UUID.SIZE))[0..UUID.SIZE];
+        return UUID.from_bytes(bytes.*);
+    }
+
+    const uuid = UUID.v7(io);
+    {
+        var file = try cwd.createFile(io, ".node-id", .{});
+        defer file.close(io);
+
+        var write_buf: [UUID.SIZE]u8 = undefined;
+        var writer = file.writer(io, &write_buf);
+        try writer.interface.writeAll(&uuid.as_bytes());
+        try writer.interface.flush();
+    }
+    return uuid;
 }
 
 test "ref all" {
