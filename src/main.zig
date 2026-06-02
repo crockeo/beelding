@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 
+const Config = @import("Config.zig");
 const constants = @import("constants.zig");
 const discovery = @import("discovery.zig");
 const UUID = @import("UUID.zig");
@@ -8,6 +9,11 @@ const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
 const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
 pub fn main(init: std.process.Init) !void {
+    var config = try Config.load_default(init.gpa, init.io, init.environ_map);
+    defer config.deinit(init.gpa);
+
+    std.debug.print("{s}\n{s}\n", .{ config.private_key_path, config.public_key_path });
+
     const node_id = try load_node_id(init.io);
     std.log.info("Our node ID: {s}", .{node_id.as_string()});
 
