@@ -3,6 +3,7 @@ const Io = std.Io;
 
 const constants = @import("constants.zig");
 const discovery = @import("discovery.zig");
+const NodeID = @import("NodeID.zig");
 const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
 const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
@@ -10,7 +11,7 @@ pub fn main(init: std.process.Init) !void {
     const node_id = blk: {
         var buf: [16]u8 = undefined;
         std.Io.random(init.io, &buf);
-        break :blk discovery.NodeID.from_buf(&buf);
+        break :blk NodeID.from_buf(&buf);
     };
 
     var static_peer_provider = blk: {
