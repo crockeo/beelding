@@ -2,11 +2,11 @@ const std = @import("std");
 const Io = std.Io;
 
 const constants = @import("constants.zig");
-const NodeID = @import("NodeID.zig");
+const UUID = @import("UUID.zig");
 const PeerProvider = @import("discovery/PeerProvider.zig");
 
 const Peer = struct {
-    node_id: NodeID,
+    node_id: UUID,
     last_acked: Io.Timestamp,
 };
 
@@ -23,9 +23,9 @@ const DiscoveryPacket = struct {
         244, 241, 233, 78,  34,  150, 250, 54,
     };
 
-    const SIZE = NodeID.SIZE + MAGIC_BYTES.len;
+    const SIZE = UUID.SIZE + MAGIC_BYTES.len;
 
-    node_id: NodeID,
+    node_id: UUID,
 
     fn from_buf(buf: []const u8) !DiscoveryPacket {
         if (buf.len != SIZE) {
@@ -35,8 +35,8 @@ const DiscoveryPacket = struct {
             return error.InvalidDiscoveryPacket;
         }
         return .{
-            .node_id = NodeID.from_buf(
-                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(NodeID)],
+            .node_id = UUID.from_bytes(
+                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(UUID)].*,
             ),
         };
     }
@@ -46,7 +46,7 @@ const DiscoveryPacket = struct {
         {
             var our_writer = Io.Writer.fixed(&buf);
             our_writer.writeAll(&MAGIC_BYTES) catch unreachable;
-            our_writer.writeAll(&self.node_id.as_buf()) catch unreachable;
+            our_writer.writeAll(&self.node_id.as_bytes()) catch unreachable;
         }
         return buf;
     }
@@ -59,7 +59,7 @@ pub const Discovery = struct {
     discovery_server_fut: Io.Future(void),
     io: Io,
     mutex: Io.Mutex,
-    node_id: NodeID,
+    node_id: UUID,
     peer_list: std.ArrayList(Peer),
     peer_providers: []const *PeerProvider,
     socket: Io.net.Socket,
@@ -67,7 +67,7 @@ pub const Discovery = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         io: Io,
-        node_id: NodeID,
+        node_id: UUID,
         peer_providers: []const *PeerProvider,
     ) !*Discovery {
         const self = try allocator.create(Discovery);
@@ -196,8 +196,8 @@ pub const Discovery = struct {
     }
 
     // TODO: publish the IP addresses of peers
-    pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const NodeID {
-        var node_ids = try allocator.alloc(NodeID, self.peer_list.items.len);
+    pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const UUID {
+        var node_ids = try allocator.alloc(UUID, self.peer_list.items.len);
         errdefer allocator.free(node_ids);
 
         {

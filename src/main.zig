@@ -3,16 +3,13 @@ const Io = std.Io;
 
 const constants = @import("constants.zig");
 const discovery = @import("discovery.zig");
-const NodeID = @import("NodeID.zig");
+const UUID = @import("UUID.zig");
 const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
 const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
 pub fn main(init: std.process.Init) !void {
-    const node_id = blk: {
-        var buf: [16]u8 = undefined;
-        std.Io.random(init.io, &buf);
-        break :blk NodeID.from_buf(&buf);
-    };
+    const node_id = UUID.v7(init.io);
+    std.log.info("Our node ID: {s}", .{node_id.as_string()});
 
     var static_peer_provider = blk: {
         const broadcast_addr = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address{
@@ -38,9 +35,13 @@ pub fn main(init: std.process.Init) !void {
 
         std.log.info("--- Peers", .{});
         for (peers) |peer_node_id| {
-            std.log.info("Connected to: {}", .{peer_node_id.uuid6});
+            std.log.info("Connected to: {s}", .{peer_node_id.as_string()});
         }
         std.log.info("--- End Peers", .{});
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.awake);
     }
+}
+
+test "ref all" {
+    std.testing.refAllDecls(@import("UUID.zig"));
 }
