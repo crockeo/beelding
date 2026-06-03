@@ -15,7 +15,8 @@ pub fn load_default(
     environ_map: *const std.process.Environ.Map,
 ) !Config {
     var base_config: NullableConfig = .{};
-    if (try find_config_dir(io, environ_map)) |config_dir| {
+    if (try find_config_dir(allocator, io, environ_map)) |config_dir| {
+        defer config_dir.close(io);
         load_from_dir(allocator, io, config_dir, &base_config) catch |err| {
             if (err != error.FileNotFound) {
                 return err;
@@ -106,17 +107,20 @@ fn find_config_dir(
     io: Io,
     environ_map: *const std.process.Environ.Map,
 ) !?Io.Dir {
-    const dir_path = blk: {};
+    const dir_path = blk: {
+        if (environ_map.get("XDG_CONFIG_HOME")) |xdg_config_home| {
+            break :blk try std.fs.path.join(allocator, &.{ xdg_config_home, "beelding" });
+        }
+        if (environ_map.get("HOME")) |home| {
+            break :blk try std.fs.path.join(allocator, &.{ home, ".config", "beelding" });
+        }
+        return null;
+    };
     defer allocator.free(dir_path);
-    if (environ_map.get("XDG_CONFIG_HOME")) |xdg_config_home| {
-        const dir_path = try std.fs.path.join(allocator, &.{ xdg_config_home, "beelding" });
-        defer allocator.free(dir_path);
-        return try Io.Dir.openDirAbsolute(io, dir_path, .{});
-    }
-    if (environ_map.get("HOME")) |home| {
-        const dir_path = try std.fs.path.join(allocator, &.{ home, ".config", "beelding" });
-        defer allocator.free(dir_path);
-        return try Io.Dir.openDirAbsolute(io, dir_path, .{});
-    }
-    return null;
+    return Io.Dir.openDirAbsolute(io, dir_path, .{}) catch |err| {
+        if (err == Io.Dir.OpenError.FileNotFound) {
+            return null;
+        }
+        return err;
+    };
 }
