@@ -8,9 +8,6 @@ const path = @import("path.zig");
 /// The path to the private key file which identifies this machine.
 private_key_path: []const u8,
 
-/// The path to the public key file which identifies this machine.
-public_key_path: []const u8,
-
 /// Load the `Config` from all of the default locations, merging them into each other by specificity.
 /// E.g. if global config is found and one in cwd, load both and merge cwd overwriting global config.
 pub fn load_default(
@@ -45,29 +42,19 @@ pub fn load_default(
             home,
             (base_config.private_key_path orelse "~/.config/beelding/node_key"),
         ),
-        .public_key_path = try path.expand_home(
-            allocator,
-            home,
-            (base_config.private_key_path orelse "~/.config/beelding/node_key.pub"),
-        ),
     };
 }
 
 pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
     allocator.free(self.private_key_path);
-    allocator.free(self.public_key_path);
 }
 
 const NullableConfig = struct {
     private_key_path: ?[]const u8 = null,
-    public_key_path: ?[]const u8 = null,
 
     fn deinit(self: *NullableConfig, allocator: std.mem.Allocator) void {
         if (self.private_key_path) |private_key_path| {
             allocator.free(private_key_path);
-        }
-        if (self.public_key_path) |public_key_path| {
-            allocator.free(public_key_path);
         }
     }
 
@@ -77,12 +64,6 @@ const NullableConfig = struct {
                 allocator.free(our_private_key_path);
             }
             self.private_key_path = private_key_path;
-        }
-        if (other.public_key_path) |public_key_path| {
-            if (self.public_key_path) |our_public_key_path| {
-                allocator.free(our_public_key_path);
-            }
-            self.public_key_path = public_key_path;
         }
     }
 };
@@ -121,28 +102,20 @@ fn load_from_dir(
     defer std.zon.parse.free(allocator, nullable_config);
 
     var private_key_path: ?[]const u8 = null;
-    var public_key_path: ?[]const u8 = null;
     {
         errdefer {
             if (private_key_path) |p| {
-                allocator.free(p);
-            }
-            if (public_key_path) |p| {
                 allocator.free(p);
             }
         }
         if (nullable_config.private_key_path) |loaded_private_key_path| {
             private_key_path = try allocator.dupe(u8, loaded_private_key_path);
         }
-        if (nullable_config.public_key_path) |loaded_public_key_path| {
-            public_key_path = try allocator.dupe(u8, loaded_public_key_path);
-        }
     }
 
     config.merge(
         .{
             .private_key_path = private_key_path,
-            .public_key_path = public_key_path,
         },
         allocator,
     );

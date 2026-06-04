@@ -5,12 +5,16 @@ const Config = @import("Config.zig");
 const constants = @import("constants.zig");
 const discovery = @import("discovery.zig");
 const UUID = @import("UUID.zig");
+const Profile = @import("Profile.zig");
 const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
 const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
 
 pub fn main(init: std.process.Init) !void {
     var config = try Config.load_default(init.gpa, init.io, init.environ_map);
     defer config.deinit(init.gpa);
+
+    const profile = try Profile.load_or_generate(init.io, config);
+    _ = profile;
 
     std.debug.print("{s}\n{s}\n", .{ config.private_key_path, config.public_key_path });
 
