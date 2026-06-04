@@ -15,6 +15,8 @@ pub fn load_default(
     environ_map: *const std.process.Environ.Map,
 ) !Config {
     var base_config: NullableConfig = .{};
+    defer base_config.deinit(allocator);
+
     if (try find_config_dir(allocator, io, environ_map)) |config_dir| {
         defer config_dir.close(io);
         load_from_dir(allocator, io, config_dir, &base_config) catch |err| {
@@ -46,6 +48,15 @@ pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
 const NullableConfig = struct {
     private_key_path: ?[]const u8 = null,
     public_key_path: ?[]const u8 = null,
+
+    fn deinit(self: NullableConfig, allocator: std.mem.Allocator) void {
+        if (self.private_key_path) |private_key_path| {
+            allocator.free(private_key_path);
+        }
+        if (self.public_key_path) |public_key_path| {
+            allocator.free(public_key_path);
+        }
+    }
 };
 
 fn load_from_dir(
