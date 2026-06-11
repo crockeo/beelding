@@ -1,0 +1,185 @@
+const Memory = @This();
+
+const std = @import("std");
+const Io = std.Io;
+
+const storage = @import("../storage.zig");
+const UUID = @import("../UUID.zig");
+
+allocator: std.mem.Allocator,
+interface: storage.Storage,
+store: std.AutoHashMap(UUID, storage.Block),
+
+pub fn init(allocator: std.mem.Allocator) Memory {
+    return .{
+        .allocator = allocator,
+        .interface = .{
+            .vtable = &.{
+                .begin = &begin,
+            },
+        },
+        .store = .init(allocator),
+    };
+}
+
+pub fn deinit(self: *const Memory) void {
+    var iter = self.store.valueIterator();
+    while (iter.next()) |block| {
+        block.deinit(self.allocator);
+    }
+    self.store.deinit(self.allocator);
+}
+
+fn begin(s: *storage.Storage, io: Io) storage.Error!*storage.Transaction {
+    _ = io;
+    const self: *Memory = @fieldParentPtr("interface", s);
+    const txn = try self.allocator.create(Transaction);
+    errdefer self.allocator.destroy(txn);
+    txn.* = .{
+        .allocator = self.allocator,
+        .interface = .{
+            .vtable = &.{
+                .commit = &Transaction.commit,
+                .rollback = &Transaction.rollback,
+                .get_many = &Transaction.get_many,
+                .set_many = &Transaction.set_many,
+            },
+        },
+        .parent = self,
+        .store = .init(self.allocator),
+    };
+
+    return &txn.interface;
+}
+
+pub const Transaction = struct {
+    allocator: std.mem.Allocator,
+    interface: storage.Transaction,
+    parent: *Memory,
+    store: std.AutoHashMap(UUID, storage.Block),
+
+    fn deinit(self: *Transaction) void {
+        {
+            var blocks = self.store.valueIterator();
+            while (blocks.next()) |block| {
+                block.deinit(self.allocator);
+            }
+        }
+        self.store.deinit();
+        self.allocator.destroy(self);
+    }
+
+    fn commit(t: *storage.Transaction, io: Io) storage.Error!void {
+        _ = io;
+        const self: *Transaction = @fieldParentPtr("interface", t);
+        defer self.deinit();
+
+        var required_capacity: usize = 0;
+        {
+            var iter = self.store.keyIterator();
+            while (iter.next()) |key| {
+                if (!self.parent.store.contains(key.*)) {
+                    required_capacity += 1;
+                }
+            }
+        }
+        try self.parent.store.ensureUnusedCapacity(required_capacity);
+
+        var pending_blocks = std.ArrayList(storage.Block).empty;
+        defer {
+            pending_blocks.deinit(self.allocator);
+        }
+        {
+            errdefer {
+                for (pending_blocks.items) |block| {
+                    block.deinit(self.parent.allocator);
+                }
+            }
+            var iter = self.store.valueIterator();
+            while (iter.next()) |block| {
+                try pending_blocks.append(self.allocator, try block.dupe(self.parent.allocator));
+            }
+        }
+
+        for (pending_blocks.items) |block| {
+            const gop = self.parent.store.getOrPutAssumeCapacity(block.id);
+            if (gop.found_existing) {
+                gop.value_ptr.deinit(self.parent.allocator);
+            }
+            gop.value_ptr.* = block;
+        }
+    }
+
+    fn rollback(t: *storage.Transaction, io: Io) storage.Error!void {
+        _ = io;
+        const self: *Transaction = @fieldParentPtr("interface", t);
+        defer self.deinit();
+    }
+
+    fn get_many(t: *storage.Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) storage.Error![]const storage.Block {
+        _ = io;
+        const self: *Transaction = @fieldParentPtr("interface", t);
+
+        var blocks = std.ArrayList(storage.Block).empty;
+        errdefer {
+            for (blocks.items) |block| {
+                block.deinit(allocator);
+            }
+            blocks.deinit(allocator);
+        }
+
+        for (ids) |id| {
+            const block = blk: {
+                if (self.store.get(id)) |block| {
+                    break :blk block;
+                }
+                if (self.parent.store.get(id)) |block| {
+                    break :blk block;
+                }
+                // TODO: handle missing blocks somehow?
+                continue;
+            };
+            const block_dupe = try block.dupe(allocator);
+            errdefer block_dupe.deinit(allocator);
+            try blocks.append(allocator, block_dupe);
+        }
+
+        return try blocks.toOwnedSlice(allocator);
+    }
+
+    fn set_many(t: *storage.Transaction, io: Io, blocks: []const storage.Block) storage.Error!void {
+        _ = io;
+        const self: *Transaction = @fieldParentPtr("interface", t);
+
+        var required_capacity: usize = 0;
+        for (blocks) |block| {
+            if (!self.store.contains(block.id)) {
+                required_capacity += 1;
+            }
+        }
+        try self.store.ensureUnusedCapacity(required_capacity);
+
+        var pending_blocks = std.ArrayList(storage.Block).empty;
+        defer {
+            pending_blocks.deinit(self.allocator);
+        }
+        errdefer {
+            for (pending_blocks.items) |block| {
+                block.deinit(self.allocator);
+            }
+        }
+        for (blocks) |block| {
+            try pending_blocks.append(
+                self.allocator,
+                try block.dupe(self.allocator),
+            );
+        }
+        for (pending_blocks.items) |block| {
+            const gop = self.store.getOrPutAssumeCapacity(block.id);
+            if (gop.found_existing) {
+                gop.value_ptr.deinit(self.allocator);
+            }
+            gop.value_ptr.* = block;
+        }
+    }
+};
