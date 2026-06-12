@@ -206,5 +206,9 @@ test "memory storage test suite" {
         }
     };
 
-    try test_suite.run_full_suite(MemoryFactory.factory);
+    try test_suite.run_full_suite(
+        std.testing.allocator,
+        std.testing.io,
+        MemoryFactory.factory,
+    );
 }
