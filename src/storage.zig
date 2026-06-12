@@ -65,6 +65,30 @@ pub const Transaction = struct {
         set_many: *const fn (t: *Transaction, io: Io, blocks: []const Block) Error!void,
     };
 
+    pub fn commit(self: *Transaction, io: Io) Error!void {
+        return self.vtable.commit(self, io);
+    }
+
+    pub fn rollback(self: *Transaction, io: Io) Error!void {
+        return self.vtable.rollback(self, io);
+    }
+
+    pub fn get(self: *Transaction, allocator: std.mem.Allocator, io: Io, id: UUID) Error!?Block {
+        return self.vtable.get(self, allocator, io, id);
+    }
+
+    pub fn set(self: *Transaction, io: Io, block: Block) Error!void {
+        return self.vtable.set(self, io, block);
+    }
+
+    pub fn get_many(self: *Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) Error![]const Block {
+        return self.vtable.get_many(self, allocator, io, ids);
+    }
+
+    pub fn set_many(self: *Transaction, io: Io, blocks: []const Block) Error!void {
+        return self.vtable.set_many(self, io, blocks);
+    }
+
     fn default_get(t: *Transaction, allocator: std.mem.Allocator, io: Io, id: UUID) Error!?Block {
         const entries = try t.vtable.get_many(t, allocator, io, &.{id});
         defer allocator.free(entries);
