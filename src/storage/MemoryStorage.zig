@@ -202,10 +202,9 @@ test "memory storage test suite" {
         fn deinit(impl: *storage.Storage) void {
             const memory: *Memory = @fieldParentPtr("interface", impl);
             memory.deinit();
+            memory.allocator.destroy(memory);
         }
     };
 
-    var impl = Memory.init(std.testing.allocator);
-    defer impl.deinit();
     try test_suite.run_full_suite(MemoryFactory.factory);
 }
