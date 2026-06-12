@@ -22,12 +22,12 @@ pub fn init(allocator: std.mem.Allocator) Memory {
     };
 }
 
-pub fn deinit(self: *const Memory) void {
+pub fn deinit(self: *Memory) void {
     var iter = self.store.valueIterator();
     while (iter.next()) |block| {
         block.deinit(self.allocator);
     }
-    self.store.deinit(self.allocator);
+    self.store.deinit();
 }
 
 fn begin(s: *storage.Storage, io: Io) storage.Error!*storage.Transaction {
@@ -83,7 +83,7 @@ pub const Transaction = struct {
                 }
             }
         }
-        try self.parent.store.ensureUnusedCapacity(required_capacity);
+        try self.parent.store.ensureUnusedCapacity(@intCast(required_capacity));
 
         var pending_blocks = std.ArrayList(storage.Block).empty;
         defer {
@@ -157,7 +157,7 @@ pub const Transaction = struct {
                 required_capacity += 1;
             }
         }
-        try self.store.ensureUnusedCapacity(required_capacity);
+        try self.store.ensureUnusedCapacity(@intCast(required_capacity));
 
         var pending_blocks = std.ArrayList(storage.Block).empty;
         defer {
@@ -183,3 +183,29 @@ pub const Transaction = struct {
         }
     }
 };
+
+test "memory storage test suite" {
+    const test_suite = @import("./tests/root.zig");
+
+    const MemoryFactory = struct {
+        const factory = test_suite.StorageFactory{
+            .init = @This().init,
+            .deinit = @This().deinit,
+        };
+
+        fn init() test_suite.Error!*storage.Storage {
+            const memory_storage = try std.testing.allocator.create(Memory);
+            memory_storage.* = .init(std.testing.allocator);
+            return &memory_storage.interface;
+        }
+
+        fn deinit(impl: *storage.Storage) void {
+            const memory: *Memory = @fieldParentPtr("interface", impl);
+            memory.deinit();
+        }
+    };
+
+    var impl = Memory.init(std.testing.allocator);
+    defer impl.deinit();
+    try test_suite.run_full_suite(MemoryFactory.factory);
+}

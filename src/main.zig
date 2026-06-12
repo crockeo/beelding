@@ -85,4 +85,5 @@ fn load_node_id(io: Io) !UUID {
 test "ref all" {
     std.testing.refAllDecls(@import("UUID.zig"));
     std.testing.refAllDecls(@import("path.zig"));
+    std.testing.refAllDecls(@import("storage/MemoryStorage.zig"));
 }
