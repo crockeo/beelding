@@ -1,25 +1,25 @@
+const Storage = @This();
+
 const std = @import("std");
 const Io = std.Io;
 
 const UUID = @import("UUID.zig");
+
+vtable: *const VTable,
 
 pub const Error = error{
     // TODO: populate error set
     OutOfMemory,
 };
 
-pub const Storage = struct {
-    vtable: *const VTable,
-
-    pub const VTable = struct {
-        /// Begins a transaction.
-        begin: *const fn (s: *Storage, io: Io) Error!*Transaction,
-    };
-
-    pub fn begin(self: *Storage, io: Io) Error!*Transaction {
-        return self.vtable.begin(self, io);
-    }
+pub const VTable = struct {
+    /// Begins a transaction.
+    begin: *const fn (s: *Storage, io: Io) Error!*Transaction,
 };
+
+pub fn begin(self: *Storage, io: Io) Error!*Transaction {
+    return self.vtable.begin(self, io);
+}
 
 pub const Block = struct {
     id: UUID,

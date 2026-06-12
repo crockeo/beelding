@@ -3,12 +3,12 @@ const Memory = @This();
 const std = @import("std");
 const Io = std.Io;
 
-const storage = @import("../storage.zig");
+const Storage = @import("../Storage.zig");
 const UUID = @import("../UUID.zig");
 
 allocator: std.mem.Allocator,
-interface: storage.Storage,
-store: std.AutoHashMap(UUID, storage.Block),
+interface: Storage,
+store: std.AutoHashMap(UUID, Storage.Block),
 
 pub fn init(allocator: std.mem.Allocator) Memory {
     return .{
@@ -30,7 +30,7 @@ pub fn deinit(self: *Memory) void {
     self.store.deinit();
 }
 
-fn begin(s: *storage.Storage, io: Io) storage.Error!*storage.Transaction {
+fn begin(s: *Storage, io: Io) Storage.Error!*Storage.Transaction {
     _ = io;
     const self: *Memory = @fieldParentPtr("interface", s);
     const txn = try self.allocator.create(Transaction);
@@ -54,9 +54,9 @@ fn begin(s: *storage.Storage, io: Io) storage.Error!*storage.Transaction {
 
 pub const Transaction = struct {
     allocator: std.mem.Allocator,
-    interface: storage.Transaction,
+    interface: Storage.Transaction,
     parent: *Memory,
-    store: std.AutoHashMap(UUID, storage.Block),
+    store: std.AutoHashMap(UUID, Storage.Block),
 
     fn deinit(self: *Transaction) void {
         {
@@ -69,7 +69,7 @@ pub const Transaction = struct {
         self.allocator.destroy(self);
     }
 
-    fn commit(t: *storage.Transaction, io: Io) storage.Error!void {
+    fn commit(t: *Storage.Transaction, io: Io) Storage.Error!void {
         _ = io;
         const self: *Transaction = @fieldParentPtr("interface", t);
         defer self.deinit();
@@ -85,7 +85,7 @@ pub const Transaction = struct {
         }
         try self.parent.store.ensureUnusedCapacity(@intCast(required_capacity));
 
-        var pending_blocks = std.ArrayList(storage.Block).empty;
+        var pending_blocks = std.ArrayList(Storage.Block).empty;
         defer {
             pending_blocks.deinit(self.allocator);
         }
@@ -110,17 +110,17 @@ pub const Transaction = struct {
         }
     }
 
-    fn rollback(t: *storage.Transaction, io: Io) storage.Error!void {
+    fn rollback(t: *Storage.Transaction, io: Io) Storage.Error!void {
         _ = io;
         const self: *Transaction = @fieldParentPtr("interface", t);
         defer self.deinit();
     }
 
-    fn get_many(t: *storage.Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) storage.Error![]const storage.Block {
+    fn get_many(t: *Storage.Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) Storage.Error![]const Storage.Block {
         _ = io;
         const self: *Transaction = @fieldParentPtr("interface", t);
 
-        var blocks = std.ArrayList(storage.Block).empty;
+        var blocks = std.ArrayList(Storage.Block).empty;
         errdefer {
             for (blocks.items) |block| {
                 block.deinit(allocator);
@@ -147,7 +147,7 @@ pub const Transaction = struct {
         return try blocks.toOwnedSlice(allocator);
     }
 
-    fn set_many(t: *storage.Transaction, io: Io, blocks: []const storage.Block) storage.Error!void {
+    fn set_many(t: *Storage.Transaction, io: Io, blocks: []const Storage.Block) Storage.Error!void {
         _ = io;
         const self: *Transaction = @fieldParentPtr("interface", t);
 
@@ -159,7 +159,7 @@ pub const Transaction = struct {
         }
         try self.store.ensureUnusedCapacity(@intCast(required_capacity));
 
-        var pending_blocks = std.ArrayList(storage.Block).empty;
+        var pending_blocks = std.ArrayList(Storage.Block).empty;
         defer {
             pending_blocks.deinit(self.allocator);
         }
@@ -193,13 +193,13 @@ test "memory storage test suite" {
             .deinit = @This().deinit,
         };
 
-        fn init() test_suite.Error!*storage.Storage {
+        fn init() test_suite.Error!*Storage {
             const memory_storage = try std.testing.allocator.create(Memory);
             memory_storage.* = .init(std.testing.allocator);
             return &memory_storage.interface;
         }
 
-        fn deinit(impl: *storage.Storage) void {
+        fn deinit(impl: *Storage) void {
             const memory: *Memory = @fieldParentPtr("interface", impl);
             memory.deinit();
             memory.allocator.destroy(memory);

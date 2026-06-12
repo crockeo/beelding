@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const storage = @import("../../storage.zig");
+const Storage = @import("../../Storage.zig");
 const UUID = @import("../../UUID.zig");
 
 // TODO: when I'm on the ground, figure out if there's a zig stdlib
@@ -11,7 +11,7 @@ const UUID = @import("../../UUID.zig");
 
 /////////////
 // Framing //
-pub const Error = error{} || storage.Error;
+pub const Error = error{} || Storage.Error;
 
 pub const TestStatus = enum {
     success,
@@ -33,12 +33,12 @@ pub const TestResult = struct {
 
 pub const TestCase = struct {
     name: []const u8,
-    func: *const fn (std.mem.Allocator, std.Io, *storage.Storage) Error!TestResult,
+    func: *const fn (std.mem.Allocator, std.Io, *Storage) Error!TestResult,
 };
 
 pub const StorageFactory = struct {
-    init: *const fn () Error!*storage.Storage,
-    deinit: *const fn (*storage.Storage) void,
+    init: *const fn () Error!*Storage,
+    deinit: *const fn (*Storage) void,
 };
 
 ////////////////
@@ -50,7 +50,7 @@ const CreateAndDestroyTransaction = struct {
         .func = &func,
     };
 
-    fn func(_: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(_: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         var tx = try s.begin(io);
         try tx.rollback(io);
         return TestResult.ok();
@@ -63,7 +63,7 @@ const GetNonExistent = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         var tx = try s.begin(io);
         defer tx.rollback(io) catch {};
 
@@ -81,7 +81,7 @@ const GetManyEmpty = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         var tx = try s.begin(io);
         defer tx.rollback(io) catch {};
 
@@ -101,7 +101,7 @@ const GetManyNonExistent = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const ids = [_]UUID{ UUID.new(100), UUID.new(101) };
 
         var tx = try s.begin(io);
@@ -126,7 +126,7 @@ const SetAndGetSameTx = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id = UUID.new(10);
         const contents = "hello, world";
 
@@ -154,8 +154,8 @@ const SetManyAndGetManySameTx = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
-        const blocks_to_write = [_]storage.Block{
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
+        const blocks_to_write = [_]Storage.Block{
             .{ .id = UUID.new(20), .contents = "block A" },
             .{ .id = UUID.new(21), .contents = "block B" },
             .{ .id = UUID.new(22), .contents = "block C" },
@@ -204,7 +204,7 @@ const CommitPersists = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id = UUID.new(30);
         const contents = "persistent";
 
@@ -235,7 +235,7 @@ const RollbackDiscards = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id = UUID.new(40);
         const contents = "ephemeral";
 
@@ -264,7 +264,7 @@ const OverwriteBlock = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id = UUID.new(50);
 
         {
@@ -301,7 +301,7 @@ const GetManyPartial = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const existing_id = UUID.new(60);
         const missing_id = UUID.new(61);
 
@@ -337,8 +337,8 @@ const SetManyCommitPersists = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
-        const blocks_to_write = [_]storage.Block{
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
+        const blocks_to_write = [_]Storage.Block{
             .{ .id = UUID.new(70), .contents = "X" },
             .{ .id = UUID.new(71), .contents = "Y" },
         };
@@ -373,7 +373,7 @@ const ConcurrentTxIsolation = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id_a = UUID.new(90);
         const id_b = UUID.new(91);
 
@@ -409,7 +409,7 @@ const EmptyContents = struct {
         .func = &func,
     };
 
-    fn func(allocator: std.mem.Allocator, io: std.Io, s: *storage.Storage) Error!TestResult {
+    fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const id = UUID.new(80);
 
         {
