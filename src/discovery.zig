@@ -1,12 +1,14 @@
 const std = @import("std");
+const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
 
-const constants = @import("constants.zig");
-const UUID = @import("UUID.zig");
+const Config = @import("Config.zig");
 const PeerProvider = @import("discovery/PeerProvider.zig");
+const Profile = @import("Profile.zig");
+const constants = @import("constants.zig");
 
 const Peer = struct {
-    node_id: UUID,
+    public_key: Ed25519.PublicKey,
     last_acked: Io.Timestamp,
 };
 
@@ -23,9 +25,9 @@ const DiscoveryPacket = struct {
         244, 241, 233, 78,  34,  150, 250, 54,
     };
 
-    const SIZE = UUID.SIZE + MAGIC_BYTES.len;
+    const SIZE = MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey);
 
-    node_id: UUID,
+    public_key: Ed25519.PublicKey,
 
     fn from_buf(buf: []const u8) !DiscoveryPacket {
         if (buf.len != SIZE) {
@@ -35,9 +37,9 @@ const DiscoveryPacket = struct {
             return error.InvalidDiscoveryPacket;
         }
         return .{
-            .node_id = UUID.from_bytes(
-                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(UUID)].*,
-            ),
+            .public_key = Ed25519.PublicKey.fromBytes(
+                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey)].*,
+            ) catch return error.InvalidDiscoveryPacket,
         };
     }
 
@@ -46,7 +48,7 @@ const DiscoveryPacket = struct {
         {
             var our_writer = Io.Writer.fixed(&buf);
             our_writer.writeAll(&MAGIC_BYTES) catch unreachable;
-            our_writer.writeAll(&self.node_id.as_bytes()) catch unreachable;
+            our_writer.writeAll(&self.public_key.toBytes()) catch unreachable;
         }
         return buf;
     }
@@ -55,19 +57,21 @@ const DiscoveryPacket = struct {
 /// Discovery provides the interface to discover peers on the network.
 pub const Discovery = struct {
     allocator: std.mem.Allocator,
+    config: Config,
     discovery_client_fut: Io.Future(void),
     discovery_server_fut: Io.Future(void),
     io: Io,
     mutex: Io.Mutex,
-    node_id: UUID,
     peer_list: std.ArrayList(Peer),
     peer_providers: []const *PeerProvider,
+    profile: Profile,
     socket: Io.net.Socket,
 
     pub fn init(
         allocator: std.mem.Allocator,
         io: Io,
-        node_id: UUID,
+        config: Config,
+        profile: Profile,
         peer_providers: []const *PeerProvider,
     ) !*Discovery {
         const self = try allocator.create(Discovery);
@@ -75,13 +79,14 @@ pub const Discovery = struct {
 
         self.* = .{
             .allocator = allocator,
+            .config = config,
             .discovery_client_fut = undefined,
             .discovery_server_fut = undefined,
             .io = io,
             .mutex = .init,
-            .node_id = node_id,
             .peer_list = .empty,
             .peer_providers = peer_providers,
+            .profile = profile,
             .socket = undefined,
         };
 
@@ -116,7 +121,9 @@ pub const Discovery = struct {
     }
 
     fn discovery_client(self: *Discovery) void {
-        const packet_data = (DiscoveryPacket{ .node_id = self.node_id }).to_buf();
+        const packet_data = (DiscoveryPacket{
+            .public_key = self.profile.key_pair.public_key,
+        }).to_buf();
         while (true) {
             for (self.peer_providers) |peer_provider| {
                 const peer_list = peer_provider.peers(self.allocator) catch continue;
@@ -158,7 +165,11 @@ pub const Discovery = struct {
                 std.log.err("Failed to parse DiscoveryPacket: {}", .{err});
                 continue;
             };
-            if (packet.node_id.eql(self.node_id)) {
+            if (std.mem.eql(
+                u8,
+                &packet.public_key.bytes,
+                &self.profile.key_pair.public_key.bytes,
+            )) {
                 continue;
             }
 
@@ -184,30 +195,34 @@ pub const Discovery = struct {
 
         // TODO: expire peers somehow (haven't reached out in a long time? can't reach them?)
         for (self.peer_list.items) |*peer| {
-            if (peer.node_id.eql(packet.node_id)) {
+            if (std.mem.eql(
+                u8,
+                &peer.public_key.bytes,
+                &packet.public_key.bytes,
+            )) {
                 peer.last_acked = Io.Clock.awake.now(self.io);
                 return;
             }
         }
         try self.peer_list.append(self.allocator, .{
-            .node_id = packet.node_id,
+            .public_key = packet.public_key,
             .last_acked = Io.Clock.awake.now(self.io),
         });
     }
 
     // TODO: publish the IP addresses of peers
-    pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const UUID {
-        var node_ids = try allocator.alloc(UUID, self.peer_list.items.len);
-        errdefer allocator.free(node_ids);
+    pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const Ed25519.PublicKey {
+        var public_keys = try allocator.alloc(Ed25519.PublicKey, self.peer_list.items.len);
+        errdefer allocator.free(public_keys);
 
         {
             try self.mutex.lock(self.io);
             defer self.mutex.unlock(self.io);
             for (0.., self.peer_list.items) |i, peer| {
-                node_ids[i] = peer.node_id;
+                public_keys[i] = peer.public_key;
             }
         }
 
-        return node_ids;
+        return public_keys;
     }
 };

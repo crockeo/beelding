@@ -14,12 +14,6 @@ pub fn main(init: std.process.Init) !void {
     defer config.deinit(init.gpa);
 
     const profile = try Profile.load_or_generate(init.io, config);
-    _ = profile;
-
-    std.debug.print("{s}\n{s}\n", .{ config.private_key_path, config.public_key_path });
-
-    const node_id = try load_node_id(init.io);
-    std.log.info("Our node ID: {s}", .{node_id.as_string()});
 
     var static_peer_provider = blk: {
         const broadcast_addr = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address{
@@ -36,7 +30,13 @@ pub fn main(init: std.process.Init) !void {
         &tailscale_peer_provider.peer_provider,
     };
 
-    var disc = try discovery.Discovery.init(init.gpa, init.io, node_id, peer_providers);
+    var disc = try discovery.Discovery.init(
+        init.gpa,
+        init.io,
+        config,
+        profile,
+        peer_providers,
+    );
     defer disc.deinit();
 
     while (true) {
@@ -44,42 +44,12 @@ pub fn main(init: std.process.Init) !void {
         defer init.gpa.free(peers);
 
         std.log.info("--- Peers", .{});
-        for (peers) |peer_node_id| {
-            std.log.info("Connected to: {s}", .{peer_node_id.as_string()});
+        for (peers) |peer_public_key| {
+            std.log.info("Connected to: {any}", .{peer_public_key.bytes});
         }
         std.log.info("--- End Peers", .{});
         try std.Io.sleep(init.io, std.Io.Duration.fromSeconds(1), std.Io.Clock.awake);
     }
-}
-
-fn load_node_id(io: Io) !UUID {
-    const cwd = Io.Dir.cwd();
-    blk: {
-        var file = cwd.openFile(io, ".node-id", .{ .mode = .read_only }) catch |err| {
-            if (err == Io.File.OpenError.FileNotFound) {
-                break :blk;
-            }
-            return err;
-        };
-        defer file.close(io);
-
-        var read_buf: [UUID.SIZE]u8 = undefined;
-        var reader = file.reader(io, &read_buf);
-        const bytes = (try reader.interface.take(UUID.SIZE))[0..UUID.SIZE];
-        return UUID.from_bytes(bytes.*);
-    }
-
-    const uuid = UUID.v7(io);
-    {
-        var file = try cwd.createFile(io, ".node-id", .{});
-        defer file.close(io);
-
-        var write_buf: [UUID.SIZE]u8 = undefined;
-        var writer = file.writer(io, &write_buf);
-        try writer.interface.writeAll(&uuid.as_bytes());
-        try writer.interface.flush();
-    }
-    return uuid;
 }
 
 test "ref all" {
