@@ -46,11 +46,6 @@ fn load_key_pair(io: Io, config: Config) !?Ed25519.KeyPair {
 }
 
 fn save_key_pair(io: Io, config: Config, key_pair: Ed25519.KeyPair) !void {
-    // Io.Dir.createFileAbsolute(
-    //
-    // const dirname = std.fs.path.basename(config.private_key_path);
-    // try Io.Dir.cwd().createDirPath(io, dirname);
-    // const dir = try Io.Dir.openDirAbsolute(io, dirname, .{});
     if (std.fs.path.dirname(config.private_key_path)) |private_key_dir| {
         try Io.Dir.cwd().createDirPath(io, private_key_dir);
     }
