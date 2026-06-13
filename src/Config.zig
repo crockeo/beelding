@@ -2,11 +2,15 @@ const Config = @This();
 
 const std = @import("std");
 const Io = std.Io;
+const Ed25519 = std.crypto.sign.Ed25519;
 
 const path = @import("path.zig");
 
 /// The path to the private key file which identifies this machine.
 private_key_path: []const u8,
+
+/// A collection of public keys that this node trusts.
+trusted_public_keys: []const Ed25519.PublicKey,
 
 /// Load the `Config` from all of the default locations, merging them into each other by specificity.
 /// E.g. if global config is found and one in cwd, load both and merge cwd overwriting global config.
@@ -15,131 +19,138 @@ pub fn load_default(
     io: Io,
     environ_map: *const std.process.Environ.Map,
 ) !Config {
-    var base_config = NullableConfig{};
-    defer base_config.deinit(allocator);
-    if (try find_config_dir(allocator, io, environ_map)) |config_dir| {
-        defer config_dir.close(io);
-        load_from_dir(allocator, io, config_dir, &base_config) catch |err| {
-            if (err != error.FileNotFound) {
-                return err;
-            }
-        };
-    }
-    {
-        const cwd = Io.Dir.cwd();
-        load_from_dir(allocator, io, cwd, &base_config) catch |err| {
-            if (err != error.FileNotFound) {
-                return err;
-            }
-        };
-    }
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const arena_allocator = arena.allocator();
 
-    const home = try path.get_home(allocator);
-    defer allocator.free(home);
-    return .{
-        .private_key_path = try path.expand_home(
-            allocator,
-            home,
-            (base_config.private_key_path orelse "~/.config/beelding/node_key"),
-        ),
+    const raw_config = blk: {
+        const config_file = try find_config(arena_allocator, io, environ_map) orelse {
+            break :blk RawConfig{};
+        };
+        defer config_file.close(io);
+        break :blk try RawConfig.load(arena_allocator, io, config_file);
     };
+
+    return try raw_config.realize(allocator);
 }
 
 pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
     allocator.free(self.private_key_path);
+    allocator.free(self.trusted_public_keys);
 }
 
-const NullableConfig = struct {
-    private_key_path: ?[]const u8 = null,
+// Note that nothing here and below ever frees any memory,
+// because it is only called inside of an ArenaAllocator
+// which frees all of it inside of `load_default` above.
 
-    fn deinit(self: *NullableConfig, allocator: std.mem.Allocator) void {
-        if (self.private_key_path) |private_key_path| {
-            allocator.free(private_key_path);
-        }
+const RawConfig = struct {
+    private_key_path: ?[]const u8 = null,
+    trusted_public_keys: ?[]const []const u8 = null,
+
+    fn load(allocator: std.mem.Allocator, io: Io, file: Io.File) !RawConfig {
+        const contents = blk: {
+            var read_buf: [8192]u8 = undefined;
+            var reader = file.reader(io, &read_buf);
+            var writer = Io.Writer.Allocating.init(allocator);
+            _ = try reader.interface.stream(&writer.writer, .unlimited);
+            break :blk try writer.toOwnedSliceSentinel(0);
+        };
+        return try std.zon.parse.fromSliceAlloc(RawConfig, allocator, contents, null, .{});
     }
 
-    fn merge(self: *NullableConfig, other: NullableConfig, allocator: std.mem.Allocator) void {
-        if (other.private_key_path) |private_key_path| {
-            if (self.private_key_path) |our_private_key_path| {
-                allocator.free(our_private_key_path);
+    fn realize(self: RawConfig, allocator: std.mem.Allocator) !Config {
+        const private_key_path = blk: {
+            const home = try path.get_home(allocator);
+            defer allocator.free(home);
+            break :blk try path.expand_home(
+                allocator,
+                home,
+                (self.private_key_path orelse "~/.config/beelding/node_key"),
+            );
+        };
+        errdefer allocator.free(private_key_path);
+
+        const trusted_public_keys = blk: {
+            const raw_trusted_public_keys = self.trusted_public_keys orelse break :blk &.{};
+
+            const trusted_public_keys = try allocator.alloc(Ed25519.PublicKey, raw_trusted_public_keys.len);
+            errdefer allocator.free(trusted_public_keys);
+            for (0.., raw_trusted_public_keys) |i, raw_trusted_public_key| {
+                trusted_public_keys[i] = try parse_trusted_public_key(raw_trusted_public_key);
             }
-            self.private_key_path = private_key_path;
-        }
+
+            break :blk trusted_public_keys;
+        };
+        errdefer allocator.free(trusted_public_keys);
+
+        return .{
+            .private_key_path = private_key_path,
+            .trusted_public_keys = trusted_public_keys,
+        };
     }
 };
 
-fn load_from_dir(
-    allocator: std.mem.Allocator,
-    io: Io,
-    dir: Io.Dir,
-    config: *NullableConfig,
-) !void {
-    const contents = blk: {
-        var file = try dir.openFile(io, "beelding.zon", .{
-            .allow_directory = false,
-            .mode = .read_only,
-        });
-        defer file.close(io);
-
-        var buf: [8192]u8 = undefined;
-        var reader = file.reader(io, &buf);
-        var allocating = Io.Writer.Allocating.init(allocator);
-        errdefer allocating.deinit();
-        _ = try reader.interface.stream(&allocating.writer, .unlimited);
-        break :blk try allocating.toOwnedSliceSentinel(0);
-    };
-    defer allocator.free(contents);
-
-    const nullable_config = try std.zon.parse.fromSliceAlloc(
-        NullableConfig,
-        allocator,
-        contents,
-        null,
-        .{
-            .ignore_unknown_fields = true,
-        },
-    );
-    defer std.zon.parse.free(allocator, nullable_config);
-
-    var private_key_path: ?[]const u8 = null;
-    {
-        errdefer {
-            if (private_key_path) |p| {
-                allocator.free(p);
-            }
-        }
-        if (nullable_config.private_key_path) |loaded_private_key_path| {
-            private_key_path = try allocator.dupe(u8, loaded_private_key_path);
-        }
-    }
-
-    config.merge(
-        .{
-            .private_key_path = private_key_path,
-        },
-        allocator,
-    );
-}
-
-fn find_config_dir(
+fn find_config(
     allocator: std.mem.Allocator,
     io: Io,
     environ_map: *const std.process.Environ.Map,
-) !?Io.Dir {
-    const dir_path = blk: {
-        if (environ_map.get("XDG_CONFIG_HOME")) |xdg_config_home| {
-            break :blk try std.fs.path.join(allocator, &.{ xdg_config_home, "beelding" });
-        }
-        if (environ_map.get("HOME")) |home| {
-            break :blk try std.fs.path.join(allocator, &.{ home, ".config", "beelding" });
-        }
-        return null;
+) !?Io.File {
+    blk: {
+        return Io.Dir.cwd().openFile(io, "beelding.zon", .{}) catch |err| {
+            if (err == error.FileNotFound) {
+                break :blk;
+            }
+            return err;
+        };
+    }
+    const env_var_names: [2][]const u8 = .{ "XDG_CONFIG_HOME", "HOME" };
+    for (env_var_names) |env_var_name| {
+        const xdg_config_home = environ_map.get(env_var_name) orelse continue;
+        const dir_path = try std.fs.path.join(allocator, &.{ xdg_config_home, "beelding" });
+        const dir = Io.Dir.openDirAbsolute(io, dir_path, .{}) catch |err| {
+            if (err == error.FileNotFound) {
+                continue;
+            }
+            return err;
+        };
+        defer dir.close(io);
+        return dir.openFile(io, "beelding.zon", .{}) catch |err| {
+            if (err == error.FileNotFound) {
+                continue;
+            }
+            return err;
+        };
+    }
+    return null;
+}
+
+fn parse_trusted_public_key(raw_trusted_public_key: []const u8) error{InvalidKeyFormat}!Ed25519.PublicKey {
+    // TODO: this is low key AI slop, but I have to leave for a wedding!
+    // I want to do a pass of this as a human later.
+    // Forgive me in the meantime.
+    var it = std.mem.splitScalar(u8, raw_trusted_public_key, ' ');
+    const key_type = it.next() orelse return error.InvalidKeyFormat;
+    const encoded = it.next() orelse return error.InvalidKeyFormat;
+
+    if (!std.mem.eql(u8, key_type, "ssh-ed25519")) return error.InvalidKeyFormat;
+
+    const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(encoded) catch return error.InvalidKeyFormat;
+    var decoded: [256]u8 = undefined;
+    if (decoded_len > decoded.len) return error.InvalidKeyFormat;
+    std.base64.standard.Decoder.decode(decoded[0..decoded_len], encoded) catch {
+        return error.InvalidKeyFormat;
     };
-    defer allocator.free(dir_path);
-    return Io.Dir.openDirAbsolute(io, dir_path, .{}) catch |err| {
-        if (err == Io.Dir.OpenError.FileNotFound) {
-            return null;
-        }
-        return err;
-    };
+
+    // SSH wire format: [uint32 type_len][type]["ssh-ed25519"][uint32 key_len][key_bytes]
+    if (decoded_len < 4) return error.InvalidKeyFormat;
+    const type_len = std.mem.readInt(u32, decoded[0..4], .big);
+    const type_end = 4 + type_len;
+    if (type_end + 4 > decoded_len) return error.InvalidKeyFormat;
+    if (!std.mem.eql(u8, decoded[4..type_end], "ssh-ed25519")) return error.InvalidKeyFormat;
+
+    const key_len = std.mem.readInt(u32, decoded[type_end..][0..4], .big);
+    const key_start = type_end + 4;
+    if (key_len != 32 or key_start + key_len != decoded_len) return error.InvalidKeyFormat;
+
+    return .{ .bytes = decoded[key_start..][0..32].* };
 }
