@@ -43,7 +43,6 @@ pub fn sync(
         peer_public_key,
     );
 
-    _ = start_of_sync;
     _ = last_seen_ts;
 
     // TODO: do the rest of the sync algorithm
@@ -57,6 +56,11 @@ pub fn sync(
     // - and then we need to have an interface of `Storage`
     //   that will let one iterate through blocks
     //   which are newer than a given point in time
+
+    // We defer this to the end of the sync because if we encounter an error
+    // we want to retry a sync from the last sync time
+    // so that we don't skip any records by accident.
+    try storage.set_peer_sync_timestamp(io, peer_public_key, start_of_sync);
 }
 
 fn validate_trusted_peer(
