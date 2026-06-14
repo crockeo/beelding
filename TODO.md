@@ -22,3 +22,25 @@ I'm planning on just doing last-write-wins synchronization,
 so the `Block` that has the latest modification time will always be saved.
 Some applications will benefit from being able to merge together blocks
 using application-level information.
+
+## Set Up Transport-Level Encryption
+
+I've just realized that the current scheme is really vulnerable to MITM attacks!
+We only validate that our peers are who we believe at the beginning of each transaction.
+Imagine:
+
+```
+A <-> B <-> C
+```
+
+`A` wants to talk to `C`.
+`B` is in the middle, and forwarding traffic back and forth between `A` and `C`.
+For the initial `Ed25519` exchange, `B` forwards traffic as-is.
+After the initial exchange `B` can monitor the unencrypted channel
+and modify the `Block`s that stream back and forth.
+
+I don't know enough about cryptography to know exactly what I need to do,
+but I imagine we need to combine both:
+
+- Signing to validate that a peer is who we think they are.
+- Encryption (using a key generated during our signing exchange?) to transport `Block`s.
