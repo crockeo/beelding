@@ -8,6 +8,7 @@ const Profile = @import("Profile.zig");
 const constants = @import("constants.zig");
 
 const Peer = struct {
+    addr: Io.net.IpAddress,
     public_key: Ed25519.PublicKey,
     last_acked: Io.Timestamp,
 };
@@ -190,9 +191,6 @@ pub const Discovery = struct {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
 
-        // TODO: store IP address
-        _ = sender;
-
         // TODO: expire peers somehow (haven't reached out in a long time? can't reach them?)
         for (self.peer_list.items) |*peer| {
             if (std.mem.eql(
@@ -204,7 +202,15 @@ pub const Discovery = struct {
                 return;
             }
         }
+
+        const sender_sync_addr = blk: {
+            var addr = sender;
+            addr.setPort(constants.SYNC_PORT);
+            break :blk addr;
+        };
+
         try self.peer_list.append(self.allocator, .{
+            .addr = sender_sync_addr,
             .public_key = packet.public_key,
             .last_acked = Io.Clock.awake.now(self.io),
         });
@@ -224,5 +230,17 @@ pub const Discovery = struct {
         }
 
         return public_keys;
+    }
+
+    pub fn dial(self: *const Discovery, io: Io, public_key: Ed25519.PublicKey) !Io.net.Stream {
+        for (self.peer_list.items) |peer| {
+            if (std.mem.eql(u8, &public_key.bytes, &peer.public_key.bytes)) {
+                return try peer.addr.connect(io, .{
+                    .mode = .stream,
+                    .protocol = .tcp,
+                });
+            }
+        }
+        return error.NoSuchPeer;
     }
 };
