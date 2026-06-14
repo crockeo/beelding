@@ -44,3 +44,9 @@ but I imagine we need to combine both:
 
 - Signing to validate that a peer is who we think they are.
 - Encryption (using a key generated during our signing exchange?) to transport `Block`s.
+
+## Standardize Language Around Machines/Nodes
+
+What it says on the tin!
+Read through the codebase and make sure that we use the same language
+across the entire codebase to refer to the concept of a single machine.
