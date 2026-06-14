@@ -1,7 +1,9 @@
 const Storage = @This();
 
 const std = @import("std");
+const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
+const Timestamp = std.Io.Timestamp;
 
 const UUID = @import("UUID.zig");
 
@@ -13,16 +15,62 @@ pub const Error = error{
 };
 
 pub const VTable = struct {
+    // TODO: I really don't like this ad-hoc "get / set sync timestamp" thing.
+    // It should work just fine but it doesn't feel like the right abstraction.
+
     /// Begins a transaction.
     begin: *const fn (s: *Storage, io: Io) Error!*Transaction,
+
+    /// Returns the latest modification time for a peer.
+    get_peer_sync_timestamp: *const fn (
+        s: *Storage,
+        io: Io,
+        peer_public_key: Ed25519.PublicKey,
+    ) Error!?Timestamp,
+
+    /// Sets the latest modification time for a peer.
+    set_peer_sync_timestamp: *const fn (
+        s: *Storage,
+        io: Io,
+        peer_public_key: Ed25519.PublicKey,
+        timestamp: Timestamp,
+    ) Error!void,
 };
 
 pub fn begin(self: *Storage, io: Io) Error!*Transaction {
     return self.vtable.begin(self, io);
 }
 
+pub fn get_peer_sync_timestamp(
+    self: *Storage,
+    io: Io,
+    peer_public_key: Ed25519.PublicKey,
+) Error!?Timestamp {
+    return try self.vtable.get_peer_sync_timestamp(self, io, peer_public_key);
+}
+
+pub fn set_peer_sync_timestamp(
+    self: *Storage,
+    io: Io,
+    peer_public_key: Ed25519.PublicKey,
+    timestamp: Timestamp,
+) Error!void {
+    return try self.vtable.set_peer_sync_timestamp(self, io, peer_public_key, timestamp);
+}
+
 pub const Block = struct {
+    /// The globally unique identifer of the block.
     id: UUID,
+
+    /// The time that this Block was last modified.
+    modified_at: Timestamp,
+
+    /// The time that this node's copy of the Block was last changed.
+    /// Note that this will often be newer than `modified_at`,
+    /// because this is set to the *current time* any time the `Block` is modified.
+    node_modified_at: Timestamp,
+
+    /// An opaque blob of contents that belong to the application using beelding.
     contents: []const u8,
 
     pub fn deinit(self: *const Block, allocator: std.mem.Allocator) void {
@@ -32,6 +80,8 @@ pub const Block = struct {
     pub fn dupe(self: *const Block, allocator: std.mem.Allocator) error{OutOfMemory}!Block {
         return .{
             .id = self.id,
+            .modified_at = self.modified_at,
+            .node_modified_at = self.node_modified_at,
             .contents = try allocator.dupe(u8, self.contents),
         };
     }

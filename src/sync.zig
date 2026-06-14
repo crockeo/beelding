@@ -1,6 +1,8 @@
 const std = @import("std");
+const Clock = std.Io.Clock;
 const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
+const Timestamp = std.Io.Timestamp;
 
 const Config = @import("Config.zig");
 const Profile = @import("Profile.zig");
@@ -29,8 +31,41 @@ pub fn sync(
     writer: *Io.Writer,
 ) !void {
     _ = allocator;
-    _ = storage;
 
+    const peer_public_key = try validate_trusted_peer(io, config, profile, writer, reader);
+
+    const start_of_sync = Clock.real.now(io);
+    const last_seen_ts = try exchange_last_sync_timestamps(
+        io,
+        storage,
+        writer,
+        reader,
+        peer_public_key,
+    );
+
+    _ = start_of_sync;
+    _ = last_seen_ts;
+
+    // TODO: do the rest of the sync algorithm
+    //
+    // - split into 2 threads:
+    //   - reader thread -> read Blocks over the wire and save to Storage
+    //   - writer thread -> write Blocks since last modification time to Storage
+    //
+    // But to do this we need to build some more capabilities:
+    //
+    // - and then we need to have an interface of `Storage`
+    //   that will let one iterate through blocks
+    //   which are newer than a given point in time
+}
+
+fn validate_trusted_peer(
+    io: Io,
+    config: Config,
+    profile: Profile,
+    writer: *Io.Writer,
+    reader: *Io.Reader,
+) !Ed25519.PublicKey {
     var our_unsigned_challenge: [CHALLENGE_WIDTH]u8 = undefined;
     try Io.randomSecure(io, &our_unsigned_challenge);
     try writer.writeAll(&our_unsigned_challenge);
@@ -51,7 +86,7 @@ pub fn sync(
     var our_signed_challenge: [CHALLENGE_WIDTH]u8 = undefined;
     try reader.readSliceAll(&our_signed_challenge);
 
-    const peer_public_key = blk: {
+    return blk: {
         for (config.trusted_public_keys) |trusted_public_key| {
             Ed25519.Signature.fromBytes(our_signed_challenge).verify(
                 &our_unsigned_challenge,
@@ -61,34 +96,30 @@ pub fn sync(
         }
         return error.UntrustedPeer;
     };
+}
 
-    _ = peer_public_key;
+fn exchange_last_sync_timestamps(
+    io: Io,
+    storage: *Storage,
+    writer: *Io.Writer,
+    reader: *Io.Reader,
+    peer_public_key: Ed25519.PublicKey,
+) !Timestamp {
+    var buf: [12]u8 = undefined;
+    {
+        const peer_sync_timestamp_ns = if (try storage.get_peer_sync_timestamp(
+            io,
+            peer_public_key,
+        )) |sync_timestamp|
+            sync_timestamp.nanoseconds
+        else
+            0;
+        std.mem.writeInt(i96, &buf, peer_sync_timestamp_ns, .little);
+        try writer.writeAll(&buf);
+        try writer.flush();
+    }
 
-    // TODO: do the rest of the sync algorithm
-    //
-    // - send the last time we've synced with the peer
-    //
-    // - receive the last time the peer has synced with us
-    //
-    // - split into 2 threads:
-    //   - reader thread -> read Blocks over the wire and save to Storage
-    //   - writer thread -> write Blocks since last modification time to Storage
-    //
-    //
-    // But to do this we need to build some more capabilities:
-    //
-    // - track per-peer synchronization times
-    //
-    // - stamp each Block with the last time *this node* has modified a Block
-    //   - a Block needs a universal `modified_at` to say "this is when this Block last changed"
-    //   - but it also needs a per-node `node_modified_this_block` or whatever,
-    //     to say "this is when this Block was last changed *on this node*"
-    //
-    // - to do this, we need to have a canonical concept of "timestamp,"
-    //   can just do something like UTC milliseconds timestamp,
-    //   or get fancy and do a proper DateTime
-    //
-    // - and then we need to have an interface of `Storage`
-    //   that will let one iterate through transactions
-    //   which are newer than a given point in time
+    try reader.readSliceAll(&buf);
+    const our_sync_timestamp_ns = std.mem.readInt(i96, &buf, .little);
+    return Timestamp{ .nanoseconds = our_sync_timestamp_ns };
 }

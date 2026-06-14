@@ -1,13 +1,17 @@
 const MemoryStorage = @This();
 
 const std = @import("std");
+const Clock = std.Io.Clock;
+const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
+const Timestamp = std.Io.Timestamp;
 
 const Storage = @import("../Storage.zig");
 const UUID = @import("../UUID.zig");
 
 allocator: std.mem.Allocator,
 interface: Storage,
+peer_sync_timestamps: std.AutoHashMap(Ed25519.PublicKey, Timestamp),
 store: std.AutoHashMap(UUID, Storage.Block),
 
 pub fn init(allocator: std.mem.Allocator) MemoryStorage {
@@ -16,8 +20,11 @@ pub fn init(allocator: std.mem.Allocator) MemoryStorage {
         .interface = .{
             .vtable = &.{
                 .begin = &begin,
+                .get_peer_sync_timestamp = &get_peer_sync_timestamp,
+                .set_peer_sync_timestamp = &set_peer_sync_timestamp,
             },
         },
+        .peer_sync_timestamps = .init(allocator),
         .store = .init(allocator),
     };
 }
@@ -50,6 +57,27 @@ fn begin(s: *Storage, io: Io) Storage.Error!*Storage.Transaction {
     };
 
     return &txn.interface;
+}
+
+fn get_peer_sync_timestamp(
+    s: *Storage,
+    io: Io,
+    peer_public_key: Ed25519.PublicKey,
+) Storage.Error!?Timestamp {
+    _ = io;
+    const self: *const MemoryStorage = @fieldParentPtr("interface", s);
+    return self.peer_sync_timestamps.get(peer_public_key);
+}
+
+fn set_peer_sync_timestamp(
+    s: *Storage,
+    io: Io,
+    peer_public_key: Ed25519.PublicKey,
+    timestamp: Timestamp,
+) Storage.Error!void {
+    _ = io;
+    const self: *MemoryStorage = @fieldParentPtr("interface", s);
+    try self.peer_sync_timestamps.put(peer_public_key, timestamp);
 }
 
 pub const Transaction = struct {
