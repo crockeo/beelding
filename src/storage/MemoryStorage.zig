@@ -1,4 +1,4 @@
-const Memory = @This();
+const MemoryStorage = @This();
 
 const std = @import("std");
 const Io = std.Io;
@@ -10,7 +10,7 @@ allocator: std.mem.Allocator,
 interface: Storage,
 store: std.AutoHashMap(UUID, Storage.Block),
 
-pub fn init(allocator: std.mem.Allocator) Memory {
+pub fn init(allocator: std.mem.Allocator) MemoryStorage {
     return .{
         .allocator = allocator,
         .interface = .{
@@ -22,7 +22,7 @@ pub fn init(allocator: std.mem.Allocator) Memory {
     };
 }
 
-pub fn deinit(self: *Memory) void {
+pub fn deinit(self: *MemoryStorage) void {
     var iter = self.store.valueIterator();
     while (iter.next()) |block| {
         block.deinit(self.allocator);
@@ -32,7 +32,7 @@ pub fn deinit(self: *Memory) void {
 
 fn begin(s: *Storage, io: Io) Storage.Error!*Storage.Transaction {
     _ = io;
-    const self: *Memory = @fieldParentPtr("interface", s);
+    const self: *MemoryStorage = @fieldParentPtr("interface", s);
     const txn = try self.allocator.create(Transaction);
     errdefer self.allocator.destroy(txn);
     txn.* = .{
@@ -55,7 +55,7 @@ fn begin(s: *Storage, io: Io) Storage.Error!*Storage.Transaction {
 pub const Transaction = struct {
     allocator: std.mem.Allocator,
     interface: Storage.Transaction,
-    parent: *Memory,
+    parent: *MemoryStorage,
     store: std.AutoHashMap(UUID, Storage.Block),
 
     fn deinit(self: *Transaction) void {
@@ -194,13 +194,13 @@ test "memory storage test suite" {
         };
 
         fn init() test_suite.Error!*Storage {
-            const memory_storage = try std.testing.allocator.create(Memory);
+            const memory_storage = try std.testing.allocator.create(MemoryStorage);
             memory_storage.* = .init(std.testing.allocator);
             return &memory_storage.interface;
         }
 
         fn deinit(impl: *Storage) void {
-            const memory: *Memory = @fieldParentPtr("interface", impl);
+            const memory: *MemoryStorage = @fieldParentPtr("interface", impl);
             memory.deinit();
             memory.allocator.destroy(memory);
         }
