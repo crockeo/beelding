@@ -32,9 +32,9 @@ pub fn sync(
 ) !void {
     _ = allocator;
 
-    const peer_public_key = try validate_trusted_peer(io, config, profile, writer, reader);
-
     const start_of_sync = Clock.real.now(io);
+
+    const peer_public_key = try validate_trusted_peer(io, config, profile, writer, reader);
     const last_seen_ts = try exchange_last_sync_timestamps(
         io,
         storage,
@@ -43,19 +43,20 @@ pub fn sync(
         peer_public_key,
     );
 
-    _ = last_seen_ts;
+    var consume_fut = try io.concurrent(consume_thread, .{
+        io,
+        storage,
+        reader,
+    });
+    var publish_fut = try io.concurrent(publish_thread, .{
+        io,
+        storage,
+        writer,
+        last_seen_ts,
+    });
 
-    // TODO: do the rest of the sync algorithm
-    //
-    // - split into 2 threads:
-    //   - reader thread -> read Blocks over the wire and save to Storage
-    //   - writer thread -> write Blocks since last modification time to Storage
-    //
-    // But to do this we need to build some more capabilities:
-    //
-    // - and then we need to have an interface of `Storage`
-    //   that will let one iterate through blocks
-    //   which are newer than a given point in time
+    try consume_fut.await(io);
+    try publish_fut.await(io);
 
     // We defer this to the end of the sync because if we encounter an error
     // we want to retry a sync from the last sync time
@@ -126,4 +127,34 @@ fn exchange_last_sync_timestamps(
     try reader.readSliceAll(&buf);
     const our_sync_timestamp_ns = std.mem.readInt(i96, &buf, .little);
     return Timestamp{ .nanoseconds = our_sync_timestamp_ns };
+}
+
+// TODO: Low key feeling like this is all giga race condition-ey.
+// Going to have to go through and do a pass to make sure this isn't busted.
+
+fn consume_thread(io: Io, storage: *Storage, reader: *Io.Reader) !void {
+    var tx = try storage.begin(io);
+    errdefer tx.rollback(io) catch {};
+
+    // TODO: read blocks over the wire.
+    _ = reader;
+
+    try tx.commit(io);
+}
+
+fn publish_thread(
+    io: Io,
+    storage: *Storage,
+    writer: *Io.Writer,
+    last_seen_ts: Timestamp,
+) !void {
+    var tx = try storage.begin(io);
+    defer tx.rollback(io) catch {};
+
+    // TODO: list and public blocks over the wire.
+
+    // TODO: create a new method on the Storage interface to list Blocks
+    // whose node modified date is after a certain time
+    _ = writer;
+    _ = last_seen_ts;
 }

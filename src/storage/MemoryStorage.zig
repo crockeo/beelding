@@ -9,6 +9,10 @@ const Timestamp = std.Io.Timestamp;
 const Storage = @import("../Storage.zig");
 const UUID = @import("../UUID.zig");
 
+// TODO: clarify the intended semantics here.
+// MemoryStorage will be reference implementation.
+// Should we freeze a snapshot of items when we make a txn?
+
 allocator: std.mem.Allocator,
 interface: Storage,
 peer_sync_timestamps: std.AutoHashMap(Ed25519.PublicKey, Timestamp),
