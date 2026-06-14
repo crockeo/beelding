@@ -14,7 +14,7 @@ const NOISE_WIDTH = 32;
 ///
 /// High level sync algorithm looks like:
 ///
-/// - Bidirectional ed25519 challenge + response.
+/// - Bidirectional Ed25519 challenge + response.
 /// - Each node presents the other with the last known modified time of the peer.
 /// - Fork into two threads:
 ///   - Reader thread -- accepts Storage.Blocks and merges them into the store.
@@ -51,26 +51,44 @@ pub fn sync(
     var our_signed_challenge: [CHALLENGE_WIDTH]u8 = undefined;
     try reader.readSliceAll(&our_signed_challenge);
 
-    blk: {
+    const peer_public_key = blk: {
         for (config.trusted_public_keys) |trusted_public_key| {
             Ed25519.Signature.fromBytes(our_signed_challenge).verify(
                 &our_unsigned_challenge,
                 trusted_public_key,
             ) catch continue;
-            break :blk;
+            break :blk trusted_public_key;
         }
         return error.UntrustedPeer;
-    }
-
-    var futures = [_]Io.Future(void){
-        try io.concurrent(read_thread, .{}),
-        try io.concurrent(write_thread, .{}),
     };
-    for (&futures) |*future| {
-        future.await(io);
-    }
+
+    _ = peer_public_key;
+
+    // TODO: do the rest of the sync algorithm
+    //
+    // - send the last time we've synced with the peer
+    //
+    // - receive the last time the peer has synced with us
+    //
+    // - split into 2 threads:
+    //   - reader thread -> read Blocks over the wire and save to Storage
+    //   - writer thread -> write Blocks since last modification time to Storage
+    //
+    //
+    // But to do this we need to build some more capabilities:
+    //
+    // - track per-peer synchronization times
+    //
+    // - stamp each Block with the last time *this node* has modified a Block
+    //   - a Block needs a universal `modified_at` to say "this is when this Block last changed"
+    //   - but it also needs a per-node `node_modified_this_block` or whatever,
+    //     to say "this is when this Block was last changed *on this node*"
+    //
+    // - to do this, we need to have a canonical concept of "timestamp,"
+    //   can just do something like UTC milliseconds timestamp,
+    //   or get fancy and do a proper DateTime
+    //
+    // - and then we need to have an interface of `Storage`
+    //   that will let one iterate through transactions
+    //   which are newer than a given point in time
 }
-
-fn read_thread() void {}
-
-fn write_thread() void {}

@@ -15,3 +15,10 @@ E.g. set up more information in a machine's `Profile` (like name, OS, etc.).
 Track untrusted peers in `Discovery` and allow one to trust a peer.
 
 Also it would be good to be able to add these programmatically.
+
+## Create `Block` Merge Hook
+
+I'm planning on just doing last-write-wins synchronization,
+so the `Block` that has the latest modification time will always be saved.
+Some applications will benefit from being able to merge together blocks
+using application-level information.
