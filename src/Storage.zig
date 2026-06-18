@@ -70,6 +70,13 @@ pub const Block = struct {
     /// because this is set to the *current time* any time the `Block` is modified.
     node_modified_at: Timestamp,
 
+    /// The kind of Block that this represents.
+    /// Hierarchically namespaced with colon separators.
+    kind: []const u8,
+
+    /// The version of the schema associated with the `kind`.
+    version: u16,
+
     /// An opaque blob of contents that belong to the application using beelding.
     contents: []const u8,
 
@@ -78,12 +85,39 @@ pub const Block = struct {
     }
 
     pub fn dupe(self: *const Block, allocator: std.mem.Allocator) error{OutOfMemory}!Block {
+        const kind = try allocator.dupe(u8, self.kind);
+        errdefer allocator.free(kind);
+
+        const contents = try allocator.dupe(u8, self.contents);
+        errdefer allocator.free(contents);
+
         return .{
+            .contents = contents,
             .id = self.id,
+            .kind = kind,
             .modified_at = self.modified_at,
             .node_modified_at = self.node_modified_at,
-            .contents = try allocator.dupe(u8, self.contents),
+            .version = self.version,
         };
+    }
+
+    pub fn serialize(self: *const Block, writer: *Io.Writer) !void {
+        var stringify = std.json.Stringify{ .writer = writer };
+        try stringify.write(self.*);
+    }
+
+    pub fn deserialize(allocator: std.mem.Allocator, reader: *Io.Reader) !Block {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const arena_allocator = arena.allocator();
+
+        var json_reader = std.json.Reader{
+            .reader = reader,
+            .scanner = .initStreaming(arena_allocator),
+        };
+        const leaky_block = try std.json.parseFromTokenSourceLeaky(Block, arena.allocator(), &json_reader, .{});
+
+        return try leaky_block.dupe(allocator);
     }
 };
 
@@ -113,6 +147,14 @@ pub const Transaction = struct {
 
         /// Sets multiple `Block`s.
         set_many: *const fn (t: *Transaction, io: Io, blocks: []const Block) Error!void,
+
+        // TODO: this interface sucks and is a one-off.
+        // come up with a good way to represent these queries
+        // which is more general than this one-off
+
+        /// Lists Blocks which this node has seen modified after the provided date.
+        /// The caller is responsible for freeing both the returned slice and the `Blocks`.
+        list_since: *const fn (t: *Transaction, allocator: std.mem.Allocator, io: Io, node_modified_since: Timestamp) Error![]const Block,
     };
 
     pub fn commit(self: *Transaction, io: Io) Error!void {
@@ -137,6 +179,15 @@ pub const Transaction = struct {
 
     pub fn set_many(self: *Transaction, io: Io, blocks: []const Block) Error!void {
         return self.vtable.set_many(self, io, blocks);
+    }
+
+    pub fn list_since(
+        self: *Transaction,
+        allocator: std.mem.Allocator,
+        io: Io,
+        node_modified_since: Timestamp,
+    ) Error![]const Block {
+        return try self.vtable.list_since(self, allocator, io, node_modified_since);
     }
 
     fn default_get(t: *Transaction, allocator: std.mem.Allocator, io: Io, id: UUID) Error!?Block {

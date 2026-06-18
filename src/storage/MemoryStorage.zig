@@ -13,6 +13,9 @@ const UUID = @import("../UUID.zig");
 // MemoryStorage will be reference implementation.
 // Should we freeze a snapshot of items when we make a txn?
 
+// TODO: use mutexes to lock transaction + memory storage
+// so that concurrent access cannot cause problems
+
 allocator: std.mem.Allocator,
 interface: Storage,
 peer_sync_timestamps: std.AutoHashMap(Ed25519.PublicKey, Timestamp),
@@ -54,6 +57,7 @@ fn begin(s: *Storage, io: Io) Storage.Error!*Storage.Transaction {
                 .rollback = &Transaction.rollback,
                 .get_many = &Transaction.get_many,
                 .set_many = &Transaction.set_many,
+                .list_since = &Transaction.list_since,
             },
         },
         .parent = self,
@@ -213,6 +217,27 @@ pub const Transaction = struct {
             }
             gop.value_ptr.* = block;
         }
+    }
+
+    fn list_since(t: *Storage.Transaction, allocator: std.mem.Allocator, io: Io, node_modified_since: Timestamp) Storage.Error![]const Storage.Block {
+        _ = io;
+        const self: *Transaction = @fieldParentPtr("interface", t);
+
+        var array = std.ArrayList(Storage.Block).empty;
+        errdefer array.deinit(allocator);
+
+        inline for (&.{ self.store, self.parent.store }) |store| {
+            var iter = store.valueIterator();
+            while (iter.next()) |block| {
+                if (block.node_modified_at.nanoseconds >= node_modified_since.nanoseconds) {
+                    const block_copy = try block.dupe(allocator);
+                    errdefer block_copy.deinit(allocator);
+                    try array.append(allocator, block_copy);
+                }
+            }
+        }
+
+        return try array.toOwnedSlice(allocator);
     }
 };
 

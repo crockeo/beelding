@@ -30,8 +30,6 @@ pub fn sync(
     reader: *Io.Reader,
     writer: *Io.Writer,
 ) !void {
-    _ = allocator;
-
     const start_of_sync = Clock.real.now(io);
 
     const peer_public_key = try validate_trusted_peer(io, config, profile, writer, reader);
@@ -44,11 +42,13 @@ pub fn sync(
     );
 
     var consume_fut = try io.concurrent(consume_thread, .{
+        allocator,
         io,
         storage,
         reader,
     });
     var publish_fut = try io.concurrent(publish_thread, .{
+        allocator,
         io,
         storage,
         writer,
@@ -132,17 +132,31 @@ fn exchange_last_sync_timestamps(
 // TODO: Low key feeling like this is all giga race condition-ey.
 // Going to have to go through and do a pass to make sure this isn't busted.
 
-fn consume_thread(io: Io, storage: *Storage, reader: *Io.Reader) !void {
+fn consume_thread(
+    allocator: std.mem.Allocator,
+    io: Io,
+    storage: *Storage,
+    reader: *Io.Reader,
+) !void {
     var tx = try storage.begin(io);
     errdefer tx.rollback(io) catch {};
 
-    // TODO: read blocks over the wire.
-    _ = reader;
+    while (true) {
+        const block = Storage.Block.deserialize(allocator, reader) catch |err| {
+            if (err == error.EndOfStream) {
+                break;
+            }
+            return err;
+        };
+        defer block.deinit(allocator);
+        try tx.set(io, block);
+    }
 
     try tx.commit(io);
 }
 
 fn publish_thread(
+    allocator: std.mem.Allocator,
     io: Io,
     storage: *Storage,
     writer: *Io.Writer,
@@ -151,10 +165,15 @@ fn publish_thread(
     var tx = try storage.begin(io);
     defer tx.rollback(io) catch {};
 
-    // TODO: list and public blocks over the wire.
+    const blocks = try tx.list_since(allocator, io, last_seen_ts);
+    defer {
+        for (blocks) |block| {
+            block.deinit(allocator);
+        }
+        allocator.free(blocks);
+    }
 
-    // TODO: create a new method on the Storage interface to list Blocks
-    // whose node modified date is after a certain time
-    _ = writer;
-    _ = last_seen_ts;
+    for (blocks) |block| {
+        try block.serialize(writer);
+    }
 }
