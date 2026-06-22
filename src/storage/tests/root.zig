@@ -133,7 +133,7 @@ const SetAndGetSameTx = struct {
         var tx = try s.begin(io);
         defer tx.rollback(io) catch {};
 
-        try tx.set(io, .{ .id = id, .contents = contents });
+        try tx.set(io, .{ .id = id, .contents = contents, .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
 
         const block = try tx.get(allocator, io, id) orelse
             return TestResult.fail("block not found after set within same transaction");
@@ -156,9 +156,9 @@ const SetManyAndGetManySameTx = struct {
 
     fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const blocks_to_write = [_]Storage.Block{
-            .{ .id = UUID.new(20), .contents = "block A" },
-            .{ .id = UUID.new(21), .contents = "block B" },
-            .{ .id = UUID.new(22), .contents = "block C" },
+            .{ .id = UUID.new(20), .contents = "block A", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 },
+            .{ .id = UUID.new(21), .contents = "block B", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 },
+            .{ .id = UUID.new(22), .contents = "block C", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 },
         };
 
         var tx = try s.begin(io);
@@ -211,7 +211,7 @@ const CommitPersists = struct {
         {
             var tx = try s.begin(io);
             errdefer tx.rollback(io) catch {};
-            try tx.set(io, .{ .id = id, .contents = contents });
+            try tx.set(io, .{ .id = id, .contents = contents, .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.commit(io);
         }
 
@@ -241,7 +241,7 @@ const RollbackDiscards = struct {
 
         {
             var tx = try s.begin(io);
-            try tx.set(io, .{ .id = id, .contents = contents });
+            try tx.set(io, .{ .id = id, .contents = contents, .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.rollback(io);
         }
 
@@ -270,14 +270,14 @@ const OverwriteBlock = struct {
         {
             var tx = try s.begin(io);
             errdefer tx.rollback(io) catch {};
-            try tx.set(io, .{ .id = id, .contents = "v1" });
+            try tx.set(io, .{ .id = id, .contents = "v1", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.commit(io);
         }
 
         {
             var tx = try s.begin(io);
             errdefer tx.rollback(io) catch {};
-            try tx.set(io, .{ .id = id, .contents = "v2" });
+            try tx.set(io, .{ .id = id, .contents = "v2", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.commit(io);
         }
 
@@ -308,7 +308,7 @@ const GetManyPartial = struct {
         {
             var tx = try s.begin(io);
             errdefer tx.rollback(io) catch {};
-            try tx.set(io, .{ .id = existing_id, .contents = "exists" });
+            try tx.set(io, .{ .id = existing_id, .contents = "exists", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.commit(io);
         }
 
@@ -339,8 +339,8 @@ const SetManyCommitPersists = struct {
 
     fn func(allocator: std.mem.Allocator, io: std.Io, s: *Storage) Error!TestResult {
         const blocks_to_write = [_]Storage.Block{
-            .{ .id = UUID.new(70), .contents = "X" },
-            .{ .id = UUID.new(71), .contents = "Y" },
+            .{ .id = UUID.new(70), .contents = "X", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 },
+            .{ .id = UUID.new(71), .contents = "Y", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 },
         };
 
         {
@@ -383,8 +383,8 @@ const ConcurrentTxIsolation = struct {
         var tx2 = try s.begin(io);
         defer tx2.rollback(io) catch {};
 
-        try tx1.set(io, .{ .id = id_a, .contents = "from tx1" });
-        try tx2.set(io, .{ .id = id_b, .contents = "from tx2" });
+        try tx1.set(io, .{ .id = id_a, .contents = "from tx1", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
+        try tx2.set(io, .{ .id = id_b, .contents = "from tx2", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
 
         // Neither transaction should see the other's uncommitted write.
         const seen_by_tx1 = try tx1.get(allocator, io, id_b);
@@ -415,7 +415,7 @@ const EmptyContents = struct {
         {
             var tx = try s.begin(io);
             errdefer tx.rollback(io) catch {};
-            try tx.set(io, .{ .id = id, .contents = "" });
+            try tx.set(io, .{ .id = id, .contents = "", .modified_at = .{ .nanoseconds = 0 }, .node_modified_at = .{ .nanoseconds = 0 }, .kind = "", .version = 0 });
             try tx.commit(io);
         }
 
