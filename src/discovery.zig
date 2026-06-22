@@ -216,7 +216,6 @@ pub const Discovery = struct {
         });
     }
 
-    // TODO: publish the IP addresses of peers
     pub fn peers(self: *Discovery, allocator: std.mem.Allocator) ![]const Ed25519.PublicKey {
         var public_keys = try allocator.alloc(Ed25519.PublicKey, self.peer_list.items.len);
         errdefer allocator.free(public_keys);
