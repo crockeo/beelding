@@ -4,14 +4,21 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    exe_mod.addLibraryPath(.{
+        .cwd_relative = "/Users/crockeo/src/iroh-c-ffi/target/debug",
+    });
+    exe_mod.addIncludePath(.{ .cwd_relative = "/Users/crockeo/src/iroh-c-ffi" });
+    exe_mod.linkSystemLibrary("iroh_c_ffi", .{ .needed = true });
+
     const exe = b.addExecutable(.{
         .name = "beelding",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
+        .root_module = exe_mod,
     });
 
     b.installArtifact(exe);
