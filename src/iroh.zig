@@ -1,9 +1,12 @@
 const std = @import("std");
+const Ed25519 = std.crypto.sign.Ed25519;
+const Io = std.Io;
+
 const c = @cImport({
     @cInclude("irohnet.h");
 });
 
-pub const Error = error{
+pub const Error = std.mem.Allocator.Error || error{
     /// Failed to bind.
     BindError,
     /// Failed to accept a connection.
@@ -61,6 +64,25 @@ fn error_from_result_t(result: c.EndpointResult_t) Error!void {
         c.ENDPOINT_RESULT_CLOSE_ERROR => Error.CloseError,
         c.ENDPOINT_RESULT_CONNECTION_TYPE_ERROR => Error.ConnectionTypeError,
         else => Error.UnexpectedIrohError,
+    };
+}
+
+const AddrError = std.mem.Allocator.Error || error{
+    /// Url was invalid.
+    InvalidURL,
+    /// SocketAddr was invalid.
+    InvalidSocketError,
+    /// The endpoint addr was invalid.
+    InvalidEndpointAddr,
+};
+
+fn addr_error_from_result_t(addr_result: c.AddrResult_t) AddrError!void {
+    return switch (addr_result) {
+        c.ADDR_RESULT_OK => return,
+        c.ADDR_RESULT_INVALID_URL => AddrError.InvalidURL,
+        c.ADDR_RESULT_INVALID_SOCKET_ADDR => AddrError.InvalidSocketError,
+        c.ADDR_RESULT_INVALID_ENDPOINT_ADDR => AddrError.InvalidEndpointAddr,
+        else => AddrError.UnexpectedIrohError,
     };
 }
 
@@ -319,141 +341,124 @@ pub const Endpoint = struct {
         return conn;
     }
 
-    // /** \brief
-    //  *  Accept a new connection on this endpoint.
-    //  *
-    //  *  Does not prespecify the ALPN, and but rather returns it.
-    //  *
-    //  *  Blocks the current thread until a connection is established.
-    //  *
-    //  *  An [`EndpointResult::IncomingError`] occurring here is likely not caused by the application or remote. The QUIC connection listens on a normal UDP socket and any reachable network endpoint can send datagrams to it, solicited or not.
-    //  *  It is not considered fatal and is common to simply log and ignore.
-    //  */
-    // EndpointResult_t
-    // endpoint_accept_any (
-    //     Endpoint_t * const * ep,
-    //     Vec_uint8_t * alpn_out,
-    //     Connection_t * const * out);
-    //
-    // /** \brief
-    //  *  Accept a new connection on this endpoint.
-    //  *
-    //  *  Does not prespecify the ALPN, and but rather returns it.
-    //  *
-    //  *  Does not block, the provided callback will be called the next time a new connection is accepted or
-    //  *  when an error occurs.
-    //  *  `ctx` is passed along to the callback, to allow passing context, it must be thread safe as the callback is
-    //  *  called from another thread.
-    //  *
-    //  *  An [`EndpointResult::IncomingError`] occurring here is likely not caused by the application or remote. The QUIC connection listens on a normal UDP socket and any reachable network endpoint can send datagrams to it, solicited or not.
-    //  *  It is not considered fatal and is common to simply log and ignore.
-    //  */
-    // void
-    // endpoint_accept_any_cb (
-    //     Endpoint_t * ep,
-    //     void const * ctx,
-    //     void (*cb)(void const *, EndpointResult_t, Vec_uint8_t, Connection_t *));
-    //
-    // /** \brief
-    //  *  Get the endpoint dialing information of this iroh endpoint.
-    //  */
-    // EndpointResult_t
-    // endpoint_addr (
-    //     Endpoint_t * const * ep,
-    //     EndpointAddr_t * out);
-    //
-    // /** \brief
-    //  *  Add the given direct addresses to the peer's addr info.
-    //  */
-    // void
-    // endpoint_addr_add_ip_addrs (
-    //     EndpointAddr_t * endpoint_addr,
-    //     SocketAddr_t * address);
-    //
-    // /** \brief
-    //  *  Add a relay url to the peer's addr info.
-    //  */
-    // void
-    // endpoint_addr_add_relay_url (
-    //     EndpointAddr_t * addr,
-    //     Url_t * relay_url);
-    //
-    // /** \brief
-    //  *  Formats the given endpoint addr as a string.
-    //  *
-    //  *  Result must be freed with `rust_free_string`
-    //  */
-    // char *
-    // endpoint_addr_as_str (
-    //     EndpointAddr_t const * addr);
-    //
-    // /** \brief
-    //  *  Create a an empty (invalid) addr with no details.
-    //  *
-    //  *  Must be freed using `endpoint_addr_free`.
-    //  */
-    // EndpointAddr_t
-    // endpoint_addr_default (void);
-    //
-    // /** \brief
-    //  *  Free the endpoint addr.
-    //  */
-    // void
-    // endpoint_addr_free (
-    //     EndpointAddr_t endpoint_addr);
-    //
-    // /** <No documentation available> */
-    // /** \remark Has the same ABI as `uint8_t` **/
-    // #ifdef DOXYGEN
-    // typedef
-    // #endif
-    // enum AddrResult {
-    //     /** \brief
-    //      *  Everything is ok.
-    //      */
-    //     ADDR_RESULT_OK = 0,
-    //     /** \brief
-    //      *  Url was invalid.
-    //      */
-    //     ADDR_RESULT_INVALID_URL,
-    //     /** \brief
-    //      *  SocketAddr was invalid.
-    //      */
-    //     ADDR_RESULT_INVALID_SOCKET_ADDR,
-    //     /** \brief
-    //      *  The endpoint addr was invalid.
-    //      */
-    //     ADDR_RESULT_INVALID_ENDPOINT_ADDR,
-    // }
-    // #ifndef DOXYGEN
-    // ; typedef uint8_t
-    // #endif
-    // AddrResult_t;
-    //
-    // /** \brief
-    //  *  Parses the full endpoint addr string representation.
-    //  */
-    // AddrResult_t
-    // endpoint_addr_from_string (
-    //     char const * input,
-    //     EndpointAddr_t * out);
-    //
-    // /** \brief
-    //  *  Get the nth direct addresses of this peer.
-    //  */
-    // SocketAddr_t const *
-    // endpoint_addr_ip_addrs_nth (
-    //     EndpointAddr_t const * addr,
-    //     size_t i);
-    //
-    // /** \brief
-    //  *  Create a new addr with no details.
-    //  *
-    //  *  Must be freed using `endpoint_addr_free`.
-    //  */
-    // EndpointAddr_t
-    // endpoint_addr_new (
-    //     PublicKey_t id);
+    pub const AcceptAnyResult = struct {
+        alpn: []const u8,
+        connection: Connection,
+
+        pub fn deinit(self: AcceptAnyResult, allocator: std.mem.Allocator) void {
+            allocator.free(self.alpn);
+        }
+    };
+
+    /// Accept a new connection on this endpoint.
+    ///
+    /// Does not prespecify the ALPN, and but rather returns it.
+    ///
+    /// Blocks the current thread until a connection is established.
+    ///
+    /// An [`EndpointResult::IncomingError`] occurring here is likely not caused by the application or remote. The QUIC connection listens on a normal UDP socket and any reachable network endpoint can send datagrams to it, solicited or not.
+    /// It is not considered fatal and is common to simply log and ignore.
+    pub fn accept_any(self: Endpoint, allocator: std.mem.Allocator) Error!AcceptAnyResult {
+        // TODO: micro-optimization, i bet i could skip the `allocator.dupe`
+        // and just return the alpn as a slice view of the Vec_uint8_t directly.
+        var alpn: c.Vec_uint8_t = undefined;
+        var conn: Connection = undefined;
+        try error_from_result_t(c.endpoint_accept_any(&self.handle, &alpn, &conn.handle));
+        defer c.rust_buffer_free(alpn);
+        return .{
+            .alpn = try allocator.dupe(u8, alpn.ptr[0..alpn.len]),
+            .connection = conn,
+        };
+    }
+
+    /// Accept a new connection on this endpoint.
+    ///
+    /// Does not prespecify the ALPN, and but rather returns it.
+    ///
+    /// Does not block, the provided callback will be called the next time a new connection is accepted or
+    /// when an error occurs.
+    /// `ctx` is passed along to the callback, to allow passing context, it must be thread safe as the callback is
+    /// called from another thread.
+    ///
+    /// An [`EndpointResult::IncomingError`] occurring here is likely not caused by the application or remote. The QUIC connection listens on a normal UDP socket and any reachable network endpoint can send datagrams to it, solicited or not.
+    /// It is not considered fatal and is common to simply log and ignore.
+    pub fn accept_any_cb(self: Endpoint, ctx: *const anyopaque, callback: *const fn (*const anyopaque, ?Error, []const u8, Connection) void) void {
+        // NOTE: Intentionally not implemented yet. This is complicated and it's 11:46pm.
+        _ = self;
+        _ = ctx;
+        _ = callback;
+        // void
+        // endpoint_accept_any_cb (
+        //     Endpoint_t * ep,
+        //     void const * ctx,
+        //     void (*cb)(void const *, EndpointResult_t, Vec_uint8_t, Connection_t *));
+        @panic("TODO");
+    }
+
+    /// A peer and its addressing information.
+    pub const Addr = struct {
+        handle: c.EndpointAddr_t,
+
+        pub fn init(id: Ed25519.PublicKey) Addr {
+            return .{
+                .handle = c.endpoint_addr_new(.{
+                    .key = .{ .idx = id.bytes },
+                }),
+            };
+        }
+
+        /// Parses the full endpoint addr string representation.
+        pub fn from_string(str: [:0]const u8) AddrError!Addr {
+            var out: Addr = undefined;
+            try addr_error_from_result_t(c.endpoint_addr_from_string(str.ptr, &out.handle));
+            return out;
+        }
+
+        pub fn deinit(self: Addr) void {
+            c.endpoint_addr_free(self.handle);
+        }
+
+        /// Add the given direct addresses to the peer's addr info.
+        pub fn add_ip_addrs(self: Addr, allocator: std.mem.Allocator, address: Io.net.IpAddress) void {
+            const iroh_address = try ip_address_to_iroh(allocator, address);
+            defer c.socket_addr_free(iroh_address);
+            try addr_error_from_result_t(c.endpoint_addr_add_ip_addrs(&self.handle, iroh_address));
+        }
+
+        /// Add a relay url to the peer's addr info.
+        pub fn add_relay_url(self: Addr, url: []const u8) AddrError!void {
+            var out: c.Url_t = undefined;
+            try addr_error_from_result_t(c.url_from_string(
+                .{ .ptr = url.ptr, .len = url.len },
+                &out,
+            ));
+            c.endpoint_addr_add_relay_url(&self.handle, &out);
+        }
+
+        /// Formats the given endpoint addr as a string.
+        ///
+        /// The caller owns the memory, and it must be freed with the same allocator.
+        pub fn as_str(self: Addr, allocator: std.mem.Allocator) AddrError![]const u8 {
+            const str = c.endpoint_addr_as_str(&self.handle);
+            defer c.rust_free_string(str);
+            return try allocator.dupe(u8, str[0..std.mem.len(str)]);
+        }
+
+        /// Get the nth direct addresses of this peer.
+        pub fn ip_addrs_nth(self: Addr, i: usize) Io.net.IpAddress {
+            const socket_addr = c.endpoint_addr_ip_addrs_nth(&self.handle, i);
+            defer c.socket_addr_free(socket_addr);
+            return iroh_to_ip_address(socket_addr);
+        }
+    };
+
+    /// Get the endpoint dialing information of this iroh endpoint.
+    pub fn addr(self: Endpoint) Error!Addr {
+        var out: Addr = undefined;
+        try error_from_result_t(c.endpoint_addr(&self.handle, &out.handle));
+        return out;
+    }
+
     //
     // /** \brief
     //  *  Get the relay url of this peer.
@@ -710,26 +715,6 @@ pub const Endpoint = struct {
 //     /** <No documentation available> */
 //     size_t cap;
 // } Vec_SocketAddr_ptr_t;
-//
-// /** \brief
-//  *  A peer and it's addressing information.
-//  */
-// typedef struct EndpointAddr {
-//     /** \brief
-//      *  The endpoint's public key.
-//      */
-//     PublicKey_t id;
-//
-//     /** \brief
-//      *  The peers relay urls.
-//      */
-//     Vec_Url_ptr_t relay_urls;
-//
-//     /** \brief
-//      *  The peers IP addresses
-//      */
-//     Vec_SocketAddr_ptr_t ip_addrs;
-// } EndpointAddr_t;
 //
 // /** \brief
 //  *  Enables tracing for iroh.
@@ -1014,6 +999,23 @@ pub const Endpoint = struct {
 // #endif
 //
 // #endif /* __RUST_IROH_C_FFI__ */
+
+fn ip_address_to_iroh(
+    allocator: std.mem.Allocator,
+    ip_address: Io.net.IpAddress,
+) AddrError!?*c.SocketAddr_t {
+    const str = try std.fmt.allocPrintSentinel(allocator, "{}", .{ip_address}, 0);
+    defer allocator.free(str);
+    var out: ?*c.SocketAddr_t = null;
+    try addr_error_from_result_t(c.socket_addr_from_string(str.ptr, &out));
+    return out;
+}
+
+fn iroh_to_ip_address(ip_address: ?*c.SocketAddr_t) AddrError!Io.net.IpAddress {
+    const str = c.socket_addr_as_str(ip_address);
+    defer c.rust_free_string(str);
+    return Io.net.IpAddress.parseLiteral(str[0..str.mem.len(str)]);
+}
 
 test {
     std.testing.refAllDecls(@This());
