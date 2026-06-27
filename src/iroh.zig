@@ -309,6 +309,32 @@ pub const Connection = struct {
     }
 };
 
+/// The options to configure relay.
+pub const RelayMode = enum(u8) {
+    /// Relay mode is entirely disabled
+    disabled = c.RELAY_MODE_DISABLED,
+    /// Default relay map is used.
+    default = c.RELAY_MODE_DEFAULT,
+};
+
+/// Configuration for Discovery
+pub const DiscoveryConfig = enum(u8) {
+    /// Use no discovery mechanism. The default.
+    none = c.DISCOVERY_CONFIG_NONE,
+    /// DNS Discovery service.
+    ///
+    /// Allows for global endpoint discovery. Requires access to the internet to work properly.
+    dns = c.DISCOVERY_CONFIG_D_N_S,
+    /// Mdns Discovery service.
+    ///
+    /// Allows for local endpoint discovery. Discovers other iroh endpoints in your local network
+    /// If your local network does not have multicast abilities, creating a local swarm discovery service will log an error, but fail silently.
+    mdns = c.DISCOVERY_CONFIG_MDNS,
+    /// Use both DNS and Mdns Discovery
+    /// If your local network does not have multicast abilities, creating a local swarm discovery service will log an error, but fail silently.
+    all = c.DISCOVERY_CONFIG_ALL,
+};
+
 /// An endpoint that leverages a quic endpoint, backed by a iroh socket.
 pub const Endpoint = struct {
     handle: ?*c.Endpoint_t,
@@ -467,78 +493,6 @@ pub const Endpoint = struct {
     // endpoint_addr_relay_urls_nth (
     //     EndpointAddr_t const * addr,
     //     size_t i);
-    //
-    // /** \brief
-    //  *  The options to configure relay.
-    //  */
-    // /** \remark Has the same ABI as `uint8_t` **/
-    // #ifdef DOXYGEN
-    // typedef
-    // #endif
-    // enum RelayMode {
-    //     /** \brief
-    //      *  Relay mode is entirely disabled
-    //      */
-    //     RELAY_MODE_DISABLED,
-    //     /** \brief
-    //      *  Default relay map is used.
-    //      */
-    //     RELAY_MODE_DEFAULT,
-    // }
-    // #ifndef DOXYGEN
-    // ; typedef uint8_t
-    // #endif
-    // RelayMode_t;
-    //
-    // /** \brief
-    //  *  Configuration for Discovery
-    //  */
-    // /** \remark Has the same ABI as `uint8_t` **/
-    // #ifdef DOXYGEN
-    // typedef
-    // #endif
-    // enum DiscoveryConfig {
-    //     /** \brief
-    //      *  Use no discovery mechanism. The default.
-    //      */
-    //     DISCOVERY_CONFIG_NONE,
-    //     /** \brief
-    //      *  DNS Discovery service.
-    //      *
-    //      *  Allows for global endpoint discovery. Requires access to the internet to work properly.
-    //      */
-    //     DISCOVERY_CONFIG_D_N_S,
-    //     /** \brief
-    //      *  Mdns Discovery service.
-    //      *
-    //      *  Allows for local endpoint discovery. Discovers other iroh endpoints in your local network
-    //      *  If your local network does not have multicast abilities, creating a local swarm discovery service will log an error, but fail silently.
-    //      */
-    //     DISCOVERY_CONFIG_MDNS,
-    //     /** \brief
-    //      *  Use both DNS and Mdns Discovery
-    //      *  If your local network does not have multicast abilities, creating a local swarm discovery service will log an error, but fail silently.
-    //      */
-    //     DISCOVERY_CONFIG_ALL,
-    // }
-    // #ifndef DOXYGEN
-    // ; typedef uint8_t
-    // #endif
-    // DiscoveryConfig_t;
-    //
-    // /** \brief
-    //  *  Same as [`Vec<T>`][`rust::Vec`], but with guaranteed `#[repr(C)]` layout
-    //  */
-    // typedef struct Vec_Vec_uint8 {
-    //     /** <No documentation available> */
-    //     Vec_uint8_t * ptr;
-    //
-    //     /** <No documentation available> */
-    //     size_t len;
-    //
-    //     /** <No documentation available> */
-    //     size_t cap;
-    // } Vec_Vec_uint8_t;
     //
     // /** \brief
     //  *  A secret key.
