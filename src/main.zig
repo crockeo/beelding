@@ -76,6 +76,7 @@ pub fn main(init: std.process.Init) !void {
 
 test "ref all" {
     std.testing.refAllDecls(@import("UUID.zig"));
+    std.testing.refAllDecls(@import("base32.zig"));
     std.testing.refAllDecls(@import("iroh.zig"));
     std.testing.refAllDecls(@import("path.zig"));
     std.testing.refAllDecls(@import("storage/MemoryStorage.zig"));

@@ -18,33 +18,30 @@ fn reverse_alphabet(c: u8) u8 {
 ///
 /// Returns the slice of `dst` which points to the converted bytes.
 pub fn encode(dst: []u8, src: []const u8) []const u8 {
-    var i: usize = 0;
-    while (true) : (i += 1) {
-        if (i * 5 >= src.len) {
-            break;
-        }
-        const src_segment = src[i * 5 .. @min((i + 1) * 5, src.len)];
-
-        var chunk = std.mem.zeroes([5]u8);
-        @memcpy(chunk[0..src_segment.len], src_segment);
-
-        var chunk_bytes: u40 = 0;
-        for (chunk) |chunk_byte| {
-            chunk_bytes = (chunk_bytes << 8) | chunk_byte;
-        }
-
-        inline for (0..8) |j| {
-            if (j * 5 > src_segment.len * 8) {
-                dst[i * 8 + j] = '=';
-            } else {
-                const shift_width = (7 - j) * 5;
-                const value = (chunk_bytes & (0b11111 << shift_width)) >> shift_width;
-                const char = ALPHABET[value];
-                dst[i * 8 + j] = char;
-            }
+    var bits: u4 = 0;
+    var buffer: u16 = 0;
+    var index: usize = 0;
+    for (src) |byte| {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) : (index += 1) {
+            bits -= 5;
+            const value = (buffer >> bits) & 0b11111;
+            dst[index] = ALPHABET[value];
         }
     }
-    return dst[0 .. i * 8];
+
+    if (bits > 0) {
+        const value = (buffer << (5 - bits)) & 0b11111;
+        dst[index] = ALPHABET[value];
+        index += 1;
+    }
+
+    while (index % 8 != 0) : (index += 1) {
+        dst[index] = '=';
+    }
+
+    return dst[0..index];
 }
 
 /// Returns the number of bytes required to represent `src` as base32.
@@ -63,29 +60,22 @@ pub fn encoded_len(src_len: usize) usize {
 ///
 /// Returns the slice of `dst` which points to the converted bytes.
 pub fn decode(dst: []u8, src: []const u8) []const u8 {
-    var dst_len: usize = 0;
-    for (0..src.len / 8) |i| {
-        const src_segment = src[i * 8 .. @min((i + 1) * 8, src.len)];
-        var chunk: u40 = 0;
-        var last_byte: ?usize = null;
-        for (0.., src_segment) |j, src_segment_byte| {
-            if (src_segment_byte == '=') {
-                last_byte = j * 5 / 8;
-                chunk <<= @intCast(5 * (src_segment.len - j));
-                break;
-            }
-            chunk = (chunk << 5) + reverse_alphabet(src_segment_byte);
+    var bits: u4 = 0;
+    var buffer: u16 = 0;
+    var index: usize = 0;
+    for (src) |byte| {
+        if (byte == '=') {
+            break;
         }
-        inline for (0..5) |j| {
-            if (last_byte == null or j < last_byte.?) {
-                const shift_width = (4 - j) * 8;
-                const chunk_byte: u8 = @intCast((chunk & (0b11111111 << shift_width)) >> shift_width);
-                dst[dst_len] = chunk_byte;
-                dst_len += 1;
-            }
+        const byte_value = reverse_alphabet(byte);
+        buffer = (buffer << 5) | byte_value;
+        bits += 5;
+        while (bits >= 8) : (index += 1) {
+            bits -= 8;
+            dst[index] = @intCast((buffer >> bits) & 0b11111111);
         }
     }
-    return dst[0..dst_len];
+    return dst[0..index];
 }
 
 /// Returns the number of bytes required to represent `src` as a byte string.
@@ -116,6 +106,16 @@ test "decode MZXW6YTBOI======" {
     );
 }
 
+test "decode MRSWCZDC" {
+    const src = "MRSWCZDC";
+    var dst = std.mem.zeroes([decoded_len(src.len)]u8);
+    try std.testing.expectEqualSlices(
+        u8,
+        "deadb",
+        decode(&dst, src),
+    );
+}
+
 test "round-trip foobar" {
     const src = "foobar";
     var encoded_bytes: [encoded_len(src.len)]u8 = undefined;
@@ -132,6 +132,26 @@ test "round-trip foobar" {
     try std.testing.expectEqualSlices(
         u8,
         "foobar",
+        decoded,
+    );
+}
+
+test "round-trip complicated" {
+    const src = "this is a longer sentence that i am encoding";
+    var encoded_bytes: [encoded_len(src.len)]u8 = undefined;
+    var decoded_bytes: [decoded_len(encoded_bytes.len)]u8 = undefined;
+
+    const encoded = encode(&encoded_bytes, src);
+    try std.testing.expectEqualSlices(
+        u8,
+        "ORUGS4ZANFZSAYJANRXW4Z3FOIQHGZLOORSW4Y3FEB2GQYLUEBUSAYLNEBSW4Y3PMRUW4ZY=",
+        encoded,
+    );
+
+    const decoded = decode(&decoded_bytes, encoded);
+    try std.testing.expectEqualSlices(
+        u8,
+        "this is a longer sentence that i am encoding",
         decoded,
     );
 }
