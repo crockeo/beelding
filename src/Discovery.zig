@@ -57,20 +57,20 @@ pub const Packet = struct {
 
 pub const Broadcaster = struct {
     pub const VTable = struct {
-        broadcast: *const fn (b: *const Broadcaster, io: Io) Error!void,
+        broadcast: *const fn (b: *Broadcaster, io: Io) Error!void,
     };
     vtable: *const VTable,
 
-    pub fn broadcast(self: *const Broadcaster, io: Io) Error!void {
+    pub fn broadcast(self: *Broadcaster, io: Io) Error!void {
         return self.vtable.broadcast(self, io);
     }
 };
 
 pub const Listener = struct {
     pub const VTable = struct {
-        listen: *const fn (b: *Broadcaster, io: Io) Error!void,
-        shutdown: *const fn (b: *Broadcaster, io: Io) Error!void,
-        active_peers: *const fn (b: *Broadcaster, allocator: std.mem.Allocator) Error![]const Peer,
+        listen: *const fn (b: *Listener, io: Io) Error!void,
+        shutdown: *const fn (b: *Listener, io: Io) Error!void,
+        active_peers: *const fn (b: *Listener, allocator: std.mem.Allocator) Error![]const Peer,
     };
     vtable: *const VTable,
 
@@ -113,11 +113,11 @@ pub const Stream = struct {
 };
 
 allocator: std.mem.Allocator,
-broadcasters: []const *const Broadcaster,
+broadcasters: []const *Broadcaster,
 config: Config,
 fut_broadcaster_loop: Io.Future(void),
 io: Io,
-listeners: []const *const Listener,
+listeners: []const *Listener,
 peer_array: std.ArrayList(Peer),
 profile: Profile,
 
@@ -126,8 +126,8 @@ pub fn init(
     io: Io,
     config: Config,
     profile: Profile,
-    broadcasters: []const *const Broadcaster,
-    listeners: []const *const Listener,
+    broadcasters: []const *Broadcaster,
+    listeners: []const *Listener,
 ) Error!*Discovery {
     const self = try allocator.create(Discovery);
     errdefer allocator.destroy(self);
@@ -159,7 +159,7 @@ fn broadcaster_loop(self: *Discovery) void {
     while (true) {
         for (self.broadcasters) |broadcaster| {
             broadcaster.broadcast(self.io) catch |err| {
-                std.log.err("Failed to broadcaste: {}", .{err});
+                std.log.err("Failed to broadcast: {}", .{err});
             };
         }
         Io.sleep(self.io, .fromSeconds(5), .cpu_thread) catch break;

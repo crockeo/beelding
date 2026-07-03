@@ -50,8 +50,8 @@ pub fn deinit(self: *TailscaleBroadcaster) void {
     self.allocator.destroy(self);
 }
 
-fn broadcast(interface: *const Discovery.Broadcaster, io: Io) Discovery.Error!void {
-    const self: *const TailscaleBroadcaster = @fieldParentPtr("interface", interface);
+fn broadcast(interface: *Discovery.Broadcaster, io: Io) Discovery.Error!void {
+    const self: *TailscaleBroadcaster = @fieldParentPtr("interface", interface);
     try self.mutex.lock(io);
     defer self.mutex.unlock(io);
 

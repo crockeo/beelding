@@ -24,8 +24,8 @@ pub fn main(init: std.process.Init) !void {
     var socket = try addr.bind(init.io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(init.io);
 
-    const multicast_broadcaster = MulticastBroadcaster.init(profile, socket);
-    const tailscale_broadcaster = try TailscaleBroadcaster.init(init.gpa, init.io, profile, socket);
+    var multicast_broadcaster = MulticastBroadcaster.init(profile, socket);
+    var tailscale_broadcaster = try TailscaleBroadcaster.init(init.gpa, init.io, profile, socket);
     defer tailscale_broadcaster.deinit();
 
     var discovery = try Discovery.init(
