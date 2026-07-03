@@ -7,9 +7,13 @@ const Io = std.Io;
 const Config = @import("Config.zig");
 const Profile = @import("Profile.zig");
 
-pub const Error = error{} || std.mem.Allocator.Error;
+pub const Error =
+    Io.ConcurrentError ||
+    Io.net.Socket.SendError ||
+    std.mem.Allocator.Error ||
+    error{};
 
-const Packet = struct {
+pub const Packet = struct {
     // Generated from /dev/urandom
     const MAGIC_BYTES = [_]u8{
         11,  242, 216, 230, 182, 53,  140, 51,
@@ -26,7 +30,7 @@ const Packet = struct {
 
     public_key: Ed25519.PublicKey,
 
-    fn from_buf(buf: []const u8) !Packet {
+    pub fn from_buf(buf: []const u8) !Packet {
         if (buf.len != SIZE) {
             return error.InvalidDiscoveryPacket;
         }
@@ -40,7 +44,7 @@ const Packet = struct {
         };
     }
 
-    fn to_buf(self: Packet) [SIZE]u8 {
+    pub fn to_buf(self: Packet) [SIZE]u8 {
         var buf: [SIZE]u8 = undefined;
         {
             var our_writer = Io.Writer.fixed(&buf);
@@ -53,11 +57,11 @@ const Packet = struct {
 
 pub const Broadcaster = struct {
     pub const VTable = struct {
-        broadcast: *const fn (b: *Broadcaster, io: Io) Error!void,
+        broadcast: *const fn (b: *const Broadcaster, io: Io) Error!void,
     };
     vtable: *const VTable,
 
-    pub fn broadcast(self: *Broadcaster, io: Io) Error!void {
+    pub fn broadcast(self: *const Broadcaster, io: Io) Error!void {
         return self.vtable.broadcast(self, io);
     }
 };
@@ -85,11 +89,11 @@ pub const Listener = struct {
 
 pub const Peer = struct {
     pub const VTable = struct {
-        dial: *const fn (p: *Peer, io: Io) Error!Stream,
+        dial: *const fn (p: *const Peer, io: Io) Error!Stream,
     };
     vtable: *const VTable,
 
-    pub fn dial(self: *Peer, io: Io) Error!Stream {
+    pub fn dial(self: *const Peer, io: Io) Error!Stream {
         return self.vtable.dial(self, io);
     }
 };
@@ -100,14 +104,20 @@ pub const Stream = struct {
     };
     vtable: *const VTable,
 
-    reader: Io.Reader,
-    writer: Io.writer,
+    reader: *Io.Reader,
+    writer: *Io.Writer,
+
+    pub fn close(self: *Stream, io: Io) void {
+        self.vtable.close(self, io);
+    }
 };
 
 allocator: std.mem.Allocator,
-broadcasters: []const Broadcaster,
+broadcasters: []const *const Broadcaster,
 config: Config,
-listeners: []const Listener,
+fut_broadcaster_loop: Io.Future(void),
+io: Io,
+listeners: []const *const Listener,
 peer_array: std.ArrayList(Peer),
 profile: Profile,
 
@@ -116,22 +126,44 @@ pub fn init(
     io: Io,
     config: Config,
     profile: Profile,
-    broadcasters: []const Broadcaster,
-    listeners: []const Listener,
-) Discovery {
-    _ = io;
-    return .{
+    broadcasters: []const *const Broadcaster,
+    listeners: []const *const Listener,
+) Error!*Discovery {
+    const self = try allocator.create(Discovery);
+    errdefer allocator.destroy(self);
+
+    self.* = .{
         .allocator = allocator,
         .broadcasters = broadcasters,
         .config = config,
+        .io = io,
+        .fut_broadcaster_loop = undefined,
         .listeners = listeners,
         .peer_array = .empty,
         .profile = profile,
     };
+
+    self.fut_broadcaster_loop = try io.concurrent(broadcaster_loop, .{self});
+    errdefer self.fut_broadcaster_loop.cancel(io);
+
+    return self;
 }
 
 pub fn deinit(self: *Discovery) void {
+    self.fut_broadcaster_loop.cancel(self.io);
     self.peer_array.deinit(self.allocator);
+    self.allocator.destroy(self);
+}
+
+fn broadcaster_loop(self: *Discovery) void {
+    while (true) {
+        for (self.broadcasters) |broadcaster| {
+            broadcaster.broadcast(self.io) catch |err| {
+                std.log.err("Failed to broadcaste: {}", .{err});
+            };
+        }
+        Io.sleep(self.io, .fromSeconds(5), .cpu_thread) catch break;
+    }
 }
 
 pub fn peers(self: *const Discovery, allocator: std.mem.Allocator) std.mem.Allocator.Error![]const Peer {
