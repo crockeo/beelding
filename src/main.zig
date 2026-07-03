@@ -61,60 +61,6 @@ pub fn main(init: std.process.Init) !void {
             );
         }
     }
-
-    // var static_peer_provider = blk: {
-    //     const broadcast_addr = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address{
-    //         .bytes = .{ 255, 255, 255, 255 },
-    //         .port = constants.DISCOVERY_PORT,
-    //     } };
-    //     break :blk StaticPeerProvider{ .ips = &.{broadcast_addr} };
-    // };
-    // var tailscale_peer_provider = try TailscalePeerProvider.init(init.gpa, init.io);
-    // defer tailscale_peer_provider.deinit();
-    //
-    // const peer_providers = &.{
-    //     &static_peer_provider.peer_provider,
-    //     &tailscale_peer_provider.peer_provider,
-    // };
-    //
-    // var disc = try discovery.Discovery.init(
-    //     init.gpa,
-    //     init.io,
-    //     config,
-    //     profile,
-    //     peer_providers,
-    // );
-    // defer disc.deinit();
-    //
-    //
-    // while (true) {
-    //     const peers = try disc.peers(init.gpa);
-    //     defer init.gpa.free(peers);
-    //
-    //     for (peers) |peer_public_key| {
-    //         const stream = disc.dial(init.io, peer_public_key) catch |err| {
-    //             std.log.err("Unable to dial peer: {}", .{err});
-    //             continue;
-    //         };
-    //         defer stream.close(init.io);
-    //
-    //         var read_buf: [8192]u8 = undefined;
-    //         var reader = stream.reader(init.io, &read_buf);
-    //
-    //         var write_buf: [8192]u8 = undefined;
-    //         var writer = stream.writer(init.io, &write_buf);
-    //
-    //         try sync.sync(
-    //             init.gpa,
-    //             init.io,
-    //             config,
-    //             profile,
-    //             &storage.interface,
-    //             &reader.interface,
-    //             &writer.interface,
-    //         );
-    //     }
-    // }
 }
 
 test "ref all" {
