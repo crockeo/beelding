@@ -6,8 +6,7 @@ const Discovery = @import("Discovery.zig");
 const MemoryStorage = @import("storage/MemoryStorage.zig");
 const MulticastBroadcaster = @import("discovery/MulticastBroadcaster.zig");
 const Profile = @import("Profile.zig");
-const StaticPeerProvider = @import("discovery/StaticPeerProvider.zig");
-const TailscalePeerProvider = @import("discovery/TailscalePeerProvider.zig");
+const TailscaleBroadcaster = @import("discovery/TailscaleBroadcaster.zig");
 const UUID = @import("UUID.zig");
 const constants = @import("constants.zig");
 const sync = @import("sync.zig");
@@ -26,6 +25,8 @@ pub fn main(init: std.process.Init) !void {
     defer socket.close(init.io);
 
     const multicast_broadcaster = MulticastBroadcaster.init(profile, socket);
+    const tailscale_broadcaster = try TailscaleBroadcaster.init(init.gpa, init.io, profile, socket);
+    defer tailscale_broadcaster.deinit();
 
     var discovery = try Discovery.init(
         init.gpa,
@@ -34,6 +35,7 @@ pub fn main(init: std.process.Init) !void {
         profile,
         &.{
             &multicast_broadcaster.interface,
+            &tailscale_broadcaster.interface,
         },
         &.{},
     );
