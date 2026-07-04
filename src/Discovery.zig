@@ -9,6 +9,7 @@ const Profile = @import("Profile.zig");
 
 pub const Error =
     Io.ConcurrentError ||
+    Io.net.IpAddress.ConnectError ||
     Io.net.Socket.SendError ||
     std.mem.Allocator.Error ||
     error{
