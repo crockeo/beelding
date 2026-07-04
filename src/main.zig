@@ -7,6 +7,7 @@ const MemoryStorage = @import("storage/MemoryStorage.zig");
 const MulticastBroadcaster = @import("discovery/MulticastBroadcaster.zig");
 const Profile = @import("Profile.zig");
 const TailscaleBroadcaster = @import("discovery/TailscaleBroadcaster.zig");
+const UdpListener = @import("discovery/UdpListener.zig");
 const UUID = @import("UUID.zig");
 const constants = @import("constants.zig");
 const sync = @import("sync.zig");
@@ -21,12 +22,18 @@ pub fn main(init: std.process.Init) !void {
         .bytes = [4]u8{ 0, 0, 0, 0 },
         .port = constants.DISCOVERY_PORT,
     } };
-    var socket = try addr.bind(init.io, .{ .mode = .dgram, .protocol = .udp });
+    var socket = try addr.bind(init.io, .{
+        .allow_broadcast = true,
+        .mode = .dgram,
+        .protocol = .udp,
+    });
     defer socket.close(init.io);
 
     var multicast_broadcaster = MulticastBroadcaster.init(profile, socket);
     var tailscale_broadcaster = try TailscaleBroadcaster.init(init.gpa, init.io, profile, socket);
     defer tailscale_broadcaster.deinit();
+
+    var udp_listener = UdpListener.init(init.gpa, socket);
 
     var discovery = try Discovery.init(
         init.gpa,
@@ -37,7 +44,9 @@ pub fn main(init: std.process.Init) !void {
             &multicast_broadcaster.interface,
             &tailscale_broadcaster.interface,
         },
-        &.{},
+        &.{
+            &udp_listener.interface,
+        },
     );
     defer discovery.deinit();
 

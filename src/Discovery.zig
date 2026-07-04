@@ -11,7 +11,9 @@ pub const Error =
     Io.ConcurrentError ||
     Io.net.Socket.SendError ||
     std.mem.Allocator.Error ||
-    error{};
+    error{
+        InvalidDiscoveryPacket,
+    };
 
 pub const Packet = struct {
     // Generated from /dev/urandom
@@ -26,11 +28,11 @@ pub const Packet = struct {
         244, 241, 233, 78,  34,  150, 250, 54,
     };
 
-    const SIZE = MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey);
+    pub const SIZE = MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey);
 
     public_key: Ed25519.PublicKey,
 
-    pub fn from_buf(buf: []const u8) !Packet {
+    pub fn from_buf(buf: []const u8) error{InvalidDiscoveryPacket}!Packet {
         if (buf.len != SIZE) {
             return error.InvalidDiscoveryPacket;
         }
@@ -70,7 +72,7 @@ pub const Listener = struct {
     pub const VTable = struct {
         listen: *const fn (b: *Listener, io: Io) Error!void,
         shutdown: *const fn (b: *Listener, io: Io) Error!void,
-        active_peers: *const fn (b: *Listener, allocator: std.mem.Allocator) Error![]const Peer,
+        active_peers: *const fn (b: *Listener, allocator: std.mem.Allocator, io: Io) Error![]const *const Peer,
     };
     vtable: *const VTable,
 
@@ -82,8 +84,8 @@ pub const Listener = struct {
         return self.vtable.shutdown(self, io);
     }
 
-    pub fn active_peers(self: *Listener, allocator: std.mem.Allocator) Error![]const Peer {
-        return self.vtable.active_peers(self, allocator);
+    pub fn active_peers(self: *Listener, allocator: std.mem.Allocator, io: Io) Error![]const *const Peer {
+        return self.vtable.active_peers(self, allocator, io);
     }
 };
 
