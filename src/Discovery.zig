@@ -91,12 +91,12 @@ pub const Listener = struct {
 
 pub const Peer = struct {
     pub const VTable = struct {
-        dial: *const fn (p: *const Peer, io: Io) Error!Stream,
+        dial: *const fn (p: *const Peer, allocator: std.mem.Allocator, io: Io) Error!*Stream,
     };
     vtable: *const VTable,
 
-    pub fn dial(self: *const Peer, io: Io) Error!Stream {
-        return self.vtable.dial(self, io);
+    pub fn dial(self: *const Peer, allocator: std.mem.Allocator, io: Io) Error!*Stream {
+        return self.vtable.dial(self, allocator, io);
     }
 };
 

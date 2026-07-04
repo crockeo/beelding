@@ -15,12 +15,41 @@ const IpPeer = struct {
     },
     public_key: Ed25519.PublicKey,
 
-    fn dial(interface: *const Discovery.Peer, io: Io) Discovery.Error!Discovery.Stream {
+    fn dial(interface: *const Discovery.Peer, allocator: std.mem.Allocator, io: Io) Discovery.Error!*Discovery.Stream {
         const self: *const IpPeer = @fieldParentPtr("interface", interface);
-        var stream = self.addr.connect(io, .{ .mode = .stream }) catch @panic("TODO");
-        errdefer stream.close(io);
 
-        @panic("TODO");
+        const stream = try allocator.create(IpStream);
+        errdefer allocator.destroy(stream);
+
+        stream.stream = self.addr.connect(io, .{ .mode = .stream }) catch @panic("TODO");
+        errdefer stream.stream.close(io);
+
+        stream.reader = stream.stream.reader(io, &stream.read_buf);
+        stream.writer = stream.stream.writer(io, &stream.write_buf);
+
+        stream.interface = .{
+            .vtable = &.{ .close = IpStream.close },
+            .reader = &stream.reader.interface,
+            .writer = &stream.writer.interface,
+        };
+
+        return &stream.interface;
+    }
+};
+
+const IpStream = struct {
+    allocator: std.mem.Allocator,
+    interface: Discovery.Stream,
+    read_buf: [8192]u8,
+    reader: Io.net.Stream.Reader,
+    stream: Io.net.Stream,
+    write_buf: [8192]u8,
+    writer: Io.net.Stream.Writer,
+
+    fn close(interface: *Discovery.Stream, io: Io) void {
+        const self: *IpStream = @fieldParentPtr("interface", interface);
+        self.stream.close(io);
+        self.allocator.destroy(self);
     }
 };
 
@@ -102,7 +131,7 @@ fn active_peers(
     interface: *Discovery.Listener,
     allocator: std.mem.Allocator,
     io: Io,
-) Discovery.Error![]const *Discovery.Peer {
+) Discovery.Error![]const *const Discovery.Peer {
     const self: *UdpListener = @fieldParentPtr("interface", interface);
     try self.mutex.lock(io);
     defer self.mutex.unlock(io);

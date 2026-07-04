@@ -57,7 +57,7 @@ pub fn main(init: std.process.Init) !void {
         const peers = try discovery.peers(init.gpa);
         defer init.gpa.free(peers);
         for (peers) |peer| {
-            var stream = try peer.dial(init.io);
+            var stream = try peer.dial(init.gpa, init.io);
             defer stream.close(init.io);
             try sync.sync(
                 init.gpa,
