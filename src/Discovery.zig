@@ -121,7 +121,6 @@ config: Config,
 fut_broadcaster_loop: Io.Future(void),
 io: Io,
 listeners: []const *Listener,
-peer_array: std.ArrayList(Peer),
 profile: Profile,
 
 pub fn init(
@@ -142,7 +141,6 @@ pub fn init(
         .io = io,
         .fut_broadcaster_loop = undefined,
         .listeners = listeners,
-        .peer_array = .empty,
         .profile = profile,
     };
 
@@ -154,7 +152,6 @@ pub fn init(
 
 pub fn deinit(self: *Discovery) void {
     self.fut_broadcaster_loop.cancel(self.io);
-    self.peer_array.deinit(self.allocator);
     self.allocator.destroy(self);
 }
 
@@ -169,6 +166,14 @@ fn broadcaster_loop(self: *Discovery) void {
     }
 }
 
-pub fn peers(self: *const Discovery, allocator: std.mem.Allocator) std.mem.Allocator.Error![]const Peer {
-    return try allocator.dupe(Peer, self.peer_array.items);
+pub fn peers(
+    self: *const Discovery,
+    allocator: std.mem.Allocator,
+) Error![]const *const Peer {
+    var peers_array = std.ArrayList(*const Peer).empty;
+    errdefer peers_array.deinit(allocator);
+    for (self.listeners) |listener| {
+        try peers_array.appendSlice(allocator, try listener.active_peers(allocator, self.io));
+    }
+    return peers_array.toOwnedSlice(allocator);
 }
