@@ -3,16 +3,18 @@ const MulticastBroadcaster = @This();
 const std = @import("std");
 const Io = std.Io;
 
+const Config = @import("../Config.zig");
 const Discovery = @import("../Discovery.zig");
 const Profile = @import("../Profile.zig");
-const constants = @import("../constants.zig");
 
+config: Config,
 interface: Discovery.Broadcaster,
 profile: Profile,
 socket: Io.net.Socket,
 
-pub fn init(profile: Profile, socket: Io.net.Socket) MulticastBroadcaster {
+pub fn init(config: Config, profile: Profile, socket: Io.net.Socket) MulticastBroadcaster {
     return .{
+        .config = config,
         .interface = .{
             .vtable = &.{
                 .broadcast = broadcast,
@@ -31,7 +33,7 @@ fn broadcast(interface: *const Discovery.Broadcaster, io: Io) Discovery.Error!vo
         &.{
             .ip4 = .{
                 .bytes = [4]u8{ 255, 255, 255, 255 },
-                .port = constants.DISCOVERY_PORT,
+                .port = self.config.ip_port_config.discovery_port_egress,
             },
         },
         &packet.to_buf(),

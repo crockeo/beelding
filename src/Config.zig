@@ -6,6 +6,26 @@ const Ed25519 = std.crypto.sign.Ed25519;
 
 const path = @import("path.zig");
 
+/// Configure ingress and egress for IP ports (TCP and UDP).
+/// This is typically left unset, and nodes use the default ports.
+ip_port_config: struct {
+    /// The port that is used for discovery ingress.
+    /// Used for listening to inbound discovery datagrams.
+    discovery_port_ingress: u16 = 45171,
+
+    /// The port that is used for discovery egress.
+    /// Used to sending outbound discovery datagrams.
+    discovery_port_egress: u16 = 45171,
+
+    /// The port that is used for sync ingress.
+    /// Used for listening to inbound sync streams.
+    sync_port_ingress: u16 = 47459,
+
+    /// The port that is used for sync egress.
+    /// Used for listening to outbound sync streams.
+    sync_port_egress: u16 = 47459,
+} = .{},
+
 /// The path to the private key file which identifies this machine.
 private_key_path: []const u8,
 

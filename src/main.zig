@@ -10,7 +10,6 @@ const TailscaleBroadcaster = @import("discovery/TailscaleBroadcaster.zig");
 const TcpSyncServer = @import("TcpSyncServer.zig");
 const UUID = @import("UUID.zig");
 const UdpListener = @import("discovery/UdpListener.zig");
-const constants = @import("constants.zig");
 const sync = @import("sync.zig");
 
 pub fn main(init: std.process.Init) !void {
@@ -21,7 +20,7 @@ pub fn main(init: std.process.Init) !void {
 
     const addr = Io.net.IpAddress{ .ip4 = .{
         .bytes = [4]u8{ 0, 0, 0, 0 },
-        .port = constants.DISCOVERY_PORT,
+        .port = config.ip_port_config.discovery_port_ingress,
     } };
     var socket = try addr.bind(init.io, .{
         .allow_broadcast = true,
@@ -30,8 +29,14 @@ pub fn main(init: std.process.Init) !void {
     });
     defer socket.close(init.io);
 
-    var multicast_broadcaster = MulticastBroadcaster.init(profile, socket);
-    var tailscale_broadcaster = try TailscaleBroadcaster.init(init.gpa, init.io, profile, socket);
+    var multicast_broadcaster = MulticastBroadcaster.init(config, profile, socket);
+    var tailscale_broadcaster = try TailscaleBroadcaster.init(
+        init.gpa,
+        init.io,
+        config,
+        profile,
+        socket,
+    );
     defer tailscale_broadcaster.deinit();
 
     var udp_listener = UdpListener.init(init.gpa, socket);

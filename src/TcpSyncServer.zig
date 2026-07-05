@@ -6,7 +6,6 @@ const Io = std.Io;
 const Config = @import("Config.zig");
 const Profile = @import("Profile.zig");
 const Storage = @import("Storage.zig");
-const constants = @import("constants.zig");
 const sync = @import("sync.zig");
 
 accept_fut: Io.Future(void),
@@ -36,7 +35,7 @@ pub fn init(
         .storage = storage,
     };
 
-    const addr = try Io.net.IpAddress.parse("0.0.0.0", constants.SYNC_PORT);
+    const addr = try Io.net.IpAddress.parse("0.0.0.0", self.config.ip_port_config.sync_port_ingress);
     self.server = try addr.listen(io, .{ .mode = .stream, .protocol = .tcp });
     errdefer self.server.deinit(io);
 
@@ -50,7 +49,7 @@ pub fn deinit(self: *TcpSyncServer, io: Io) void {
 }
 
 fn accept_loop(self: *TcpSyncServer) void {
-    std.log.info("Starting TCP sync server on 0.0.0.0:{}", .{constants.SYNC_PORT});
+    std.log.info("Starting TCP sync server on 0.0.0.0:{}", .{self.config.ip_port_config.sync_port_ingress});
     while (true) {
         const stream = self.server.accept(self.io) catch |err| {
             std.log.err("Failed to accept TCP sync connection: {}", .{err});

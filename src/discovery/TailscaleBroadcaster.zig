@@ -3,11 +3,12 @@ const TailscaleBroadcaster = @This();
 const std = @import("std");
 const Io = std.Io;
 
+const Config = @import("../Config.zig");
 const Discovery = @import("../Discovery.zig");
 const Profile = @import("../Profile.zig");
-const constants = @import("../constants.zig");
 
 allocator: std.mem.Allocator,
+config: Config,
 discovery_loop_fut: Io.Future(void),
 interface: Discovery.Broadcaster,
 io: Io,
@@ -19,6 +20,7 @@ tailscale_peers: []const Io.net.IpAddress,
 pub fn init(
     allocator: std.mem.Allocator,
     io: Io,
+    config: Config,
     profile: Profile,
     socket: Io.net.Socket,
 ) Discovery.Error!*TailscaleBroadcaster {
@@ -27,6 +29,7 @@ pub fn init(
 
     self.* = .{
         .allocator = allocator,
+        .config = config,
         .discovery_loop_fut = undefined,
         .interface = .{ .vtable = &.{ .broadcast = broadcast } },
         .io = io,
@@ -111,7 +114,10 @@ fn discovery_impl(self: *TailscaleBroadcaster) !void {
 
     for (status.Peer.map.values()) |peer| {
         for (peer.TailscaleIPs) |peer_ip_str| {
-            const peer_ip = Io.net.IpAddress.parse(peer_ip_str, constants.DISCOVERY_PORT) catch continue;
+            const peer_ip = Io.net.IpAddress.parse(
+                peer_ip_str,
+                self.config.ip_port_config.discovery_port_egress,
+            ) catch continue;
             try new_tailscale_peers.append(self.allocator, peer_ip);
             break;
         }
