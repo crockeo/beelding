@@ -7,8 +7,9 @@ const MemoryStorage = @import("storage/MemoryStorage.zig");
 const MulticastBroadcaster = @import("discovery/MulticastBroadcaster.zig");
 const Profile = @import("Profile.zig");
 const TailscaleBroadcaster = @import("discovery/TailscaleBroadcaster.zig");
-const UdpListener = @import("discovery/UdpListener.zig");
+const TcpSyncServer = @import("TcpSyncServer.zig");
 const UUID = @import("UUID.zig");
+const UdpListener = @import("discovery/UdpListener.zig");
 const constants = @import("constants.zig");
 const sync = @import("sync.zig");
 
@@ -52,6 +53,15 @@ pub fn main(init: std.process.Init) !void {
 
     var storage = MemoryStorage.init(init.gpa);
     defer storage.deinit();
+
+    var tcp_sync_server = try TcpSyncServer.init(
+        init.gpa,
+        init.io,
+        config,
+        profile,
+        &storage.interface,
+    );
+    defer tcp_sync_server.deinit(init.io);
 
     while (true) {
         const peers = try discovery.peers(init.gpa);
