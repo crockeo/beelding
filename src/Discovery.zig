@@ -96,6 +96,8 @@ pub const Peer = struct {
     };
     vtable: *const VTable,
 
+    public_key: Ed25519.PublicKey,
+
     pub fn dial(self: *const Peer, allocator: std.mem.Allocator, io: Io) Error!*Stream {
         return self.vtable.dial(self, allocator, io);
     }

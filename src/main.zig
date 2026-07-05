@@ -56,7 +56,11 @@ pub fn main(init: std.process.Init) !void {
     while (true) {
         const peers = try discovery.peers(init.gpa);
         defer init.gpa.free(peers);
+
+        std.log.info("Syncing with {d} peer(s)...", .{peers.len});
         for (peers) |peer| {
+            std.log.info("Syncing with {s}", .{peer.public_key.bytes});
+
             var stream = try peer.dial(init.gpa, init.io);
             defer stream.close(init.io);
             try sync.sync(
@@ -69,6 +73,7 @@ pub fn main(init: std.process.Init) !void {
                 stream.writer,
             );
         }
+        try init.io.sleep(.fromSeconds(1), .cpu_thread);
     }
 }
 

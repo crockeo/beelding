@@ -8,12 +8,7 @@ const Discovery = @import("../Discovery.zig");
 
 const IpPeer = struct {
     addr: Io.net.IpAddress,
-    interface: Discovery.Peer = .{
-        .vtable = &.{
-            .dial = dial,
-        },
-    },
-    public_key: Ed25519.PublicKey,
+    interface: Discovery.Peer,
 
     fn dial(interface: *const Discovery.Peer, allocator: std.mem.Allocator, io: Io) Discovery.Error!*Discovery.Stream {
         const self: *const IpPeer = @fieldParentPtr("interface", interface);
@@ -105,14 +100,20 @@ fn listen_loop(self: *UdpListener, io: Io) void {
         defer self.mutex.unlock(io);
         blk: {
             for (self.peers.items) |peer| {
-                if (std.mem.eql(u8, &peer.public_key.bytes, &packet.public_key.bytes)) {
+                if (std.mem.eql(u8, &peer.interface.public_key.bytes, &packet.public_key.bytes)) {
                     // TODO: update with the current IP address
                     break :blk;
                 }
             }
             self.peers.append(
                 self.allocator,
-                .{ .public_key = packet.public_key, .addr = msg.from },
+                .{
+                    .interface = .{
+                        .vtable = &.{ .dial = IpPeer.dial },
+                        .public_key = packet.public_key,
+                    },
+                    .addr = msg.from,
+                },
             ) catch |err| {
                 std.log.err("Failed to record new peer: {}", .{err});
             };
