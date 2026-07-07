@@ -118,6 +118,8 @@ pub fn main(init: std.process.Init) !void {
 }
 
 test "ref all" {
+    _ = @import("Buffer.zig");
+    _ = @import("sync.zig");
     std.testing.refAllDecls(@import("UUID.zig"));
     std.testing.refAllDecls(@import("path.zig"));
     std.testing.refAllDecls(@import("storage/MemoryStorage.zig"));
