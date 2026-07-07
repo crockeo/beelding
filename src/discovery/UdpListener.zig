@@ -122,7 +122,7 @@ fn listen_loop(self: *UdpListener, io: Io) void {
     }
 }
 
-fn shutdown(interface: *Discovery.Listener, io: Io) Discovery.Error!void {
+fn shutdown(interface: *Discovery.Listener, io: Io) void {
     const self: *UdpListener = @fieldParentPtr("interface", interface);
     if (self.listen_loop_fut) |*listen_loop_fut| {
         listen_loop_fut.cancel(io);

@@ -72,7 +72,7 @@ pub const Broadcaster = struct {
 pub const Listener = struct {
     pub const VTable = struct {
         listen: *const fn (b: *Listener, io: Io) Error!void,
-        shutdown: *const fn (b: *Listener, io: Io) Error!void,
+        shutdown: *const fn (b: *Listener, io: Io) void,
         active_peers: *const fn (b: *Listener, allocator: std.mem.Allocator, io: Io) Error![]const *const Peer,
     };
     vtable: *const VTable,
@@ -81,7 +81,7 @@ pub const Listener = struct {
         return self.vtable.listen(self, io);
     }
 
-    pub fn shutdown(self: *Listener, io: Io) Error!void {
+    pub fn shutdown(self: *Listener, io: Io) void {
         return self.vtable.shutdown(self, io);
     }
 
@@ -150,7 +150,7 @@ pub fn init(
     errdefer self.fut_broadcaster_loop.cancel(io);
 
     {
-        var i = 0;
+        var i: usize = 0;
         errdefer {
             for (self.listeners[0..i]) |listener| {
                 listener.shutdown(io);
@@ -167,7 +167,7 @@ pub fn init(
 
 pub fn deinit(self: *Discovery) void {
     for (self.listeners) |listener| {
-        listener.shutdown(self.io) catch {};
+        listener.shutdown(self.io);
     }
     self.fut_broadcaster_loop.cancel(self.io);
     self.allocator.destroy(self);
