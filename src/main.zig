@@ -75,7 +75,6 @@ pub fn main(init: std.process.Init) !void {
     var tcp_sync_client = try TcpSyncClient.init(
         init.gpa,
         init.io,
-        config,
         profile,
         discovery,
         &storage.interface,

@@ -74,7 +74,6 @@ fn handle_stream(self: *TcpSyncServer, stream: Io.net.Stream) void {
     sync.sync(
         self.allocator,
         self.io,
-        self.config,
         self.profile,
         self.storage,
         &reader.interface,

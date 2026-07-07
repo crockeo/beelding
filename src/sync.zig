@@ -24,7 +24,6 @@ const NOISE_WIDTH = 32;
 pub fn sync(
     allocator: std.mem.Allocator,
     io: Io,
-    config: Config,
     profile: Profile,
     storage: *Storage,
     reader: *Io.Reader,
@@ -32,7 +31,7 @@ pub fn sync(
 ) !void {
     const start_of_sync = Clock.real.now(io);
 
-    const peer_public_key = try validate_trusted_peer(io, config, profile, writer, reader);
+    const peer_public_key = try validate_trusted_peer(io, profile, writer, reader);
     const last_seen_ts = try exchange_last_sync_timestamps(
         io,
         storage,
@@ -66,7 +65,6 @@ pub fn sync(
 
 fn validate_trusted_peer(
     io: Io,
-    config: Config,
     profile: Profile,
     writer: *Io.Writer,
     reader: *Io.Reader,
@@ -92,7 +90,7 @@ fn validate_trusted_peer(
     try reader.readSliceAll(&our_signed_challenge);
 
     return blk: {
-        for (config.trusted_public_keys) |trusted_public_key| {
+        for (profile.trusted_public_keys) |trusted_public_key| {
             Ed25519.Signature.fromBytes(our_signed_challenge).verify(
                 &our_unsigned_challenge,
                 trusted_public_key,

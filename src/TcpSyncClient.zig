@@ -3,14 +3,12 @@ const TcpSyncClient = @This();
 const std = @import("std");
 const Io = std.Io;
 
-const Config = @import("Config.zig");
 const Discovery = @import("Discovery.zig");
 const Profile = @import("Profile.zig");
 const Storage = @import("Storage.zig");
 const sync = @import("sync.zig");
 
 allocator: std.mem.Allocator,
-config: Config,
 dial_loop_fut: Io.Future(void),
 discovery: *Discovery,
 io: Io,
@@ -20,7 +18,6 @@ storage: *Storage,
 pub fn init(
     allocator: std.mem.Allocator,
     io: Io,
-    config: Config,
     profile: Profile,
     discovery: *Discovery,
     storage: *Storage,
@@ -29,7 +26,6 @@ pub fn init(
     errdefer allocator.destroy(self);
     self.* = .{
         .allocator = allocator,
-        .config = config,
         .dial_loop_fut = undefined,
         .discovery = discovery,
         .io = io,
@@ -73,7 +69,6 @@ fn dial(self: *TcpSyncClient) !void {
         try sync.sync(
             self.allocator,
             self.io,
-            self.config,
             self.profile,
             self.storage,
             stream.reader,

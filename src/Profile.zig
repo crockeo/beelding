@@ -10,12 +10,14 @@ const path = @import("path.zig");
 const SECRET_KEY_WIDTH = 64;
 
 key_pair: Ed25519.KeyPair,
+trusted_public_keys: []const Ed25519.PublicKey,
 
 /// Loads a machine's `Profile`, if it exists.
 /// Otherwise generate a fresh profile and save it to the paths described by `Config`.
 pub fn load_or_generate(io: Io, config: Config) !Profile {
     return .{
         .key_pair = try load_or_create_keypair(io, config),
+        .trusted_public_keys = config.trusted_public_keys,
     };
 }
 
