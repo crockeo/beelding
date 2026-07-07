@@ -6,9 +6,7 @@ const Ed25519 = std.crypto.sign.Ed25519;
 
 const path = @import("path.zig");
 
-/// Configure ingress and egress for IP ports (TCP and UDP).
-/// This is typically left unset, and nodes use the default ports.
-ip_port_config: struct {
+pub const IpPortConfig = struct {
     /// The port that is used for discovery ingress.
     /// Used for listening to inbound discovery datagrams.
     discovery_port_ingress: u16 = 45171,
@@ -24,7 +22,11 @@ ip_port_config: struct {
     /// The port that is used for sync egress.
     /// Used for listening to outbound sync streams.
     sync_port_egress: u16 = 47459,
-} = .{},
+};
+
+/// Configure ingress and egress for IP ports (TCP and UDP).
+/// This is typically left unset, and nodes use the default ports.
+ip_port_config: IpPortConfig = .{},
 
 /// The path to the private key file which identifies this machine.
 private_key_path: []const u8,
@@ -74,6 +76,7 @@ pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
 // which frees all of it inside of `load_default` above.
 
 const RawConfig = struct {
+    ip_port_config: IpPortConfig = .{},
     private_key_path: ?[]const u8 = null,
     trusted_public_keys: ?[]const []const u8 = null,
 
@@ -114,6 +117,7 @@ const RawConfig = struct {
         errdefer allocator.free(trusted_public_keys);
 
         return .{
+            .ip_port_config = self.ip_port_config,
             .private_key_path = private_key_path,
             .trusted_public_keys = trusted_public_keys,
         };

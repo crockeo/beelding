@@ -16,6 +16,7 @@ const IpPeer = struct {
         const stream = try allocator.create(IpStream);
         errdefer allocator.destroy(stream);
 
+        stream.allocator = allocator;
         stream.stream = try self.addr.connect(io, .{ .mode = .stream });
         errdefer stream.stream.close(io);
 
