@@ -37,6 +37,7 @@ pub fn init(allocator: std.mem.Allocator) MemoryStorage {
 }
 
 pub fn deinit(self: *MemoryStorage) void {
+    self.peer_sync_timestamps.deinit();
     var iter = self.store.valueIterator();
     while (iter.next()) |block| {
         block.deinit(self.allocator);
