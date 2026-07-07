@@ -149,10 +149,26 @@ pub fn init(
     self.fut_broadcaster_loop = try io.concurrent(broadcaster_loop, .{self});
     errdefer self.fut_broadcaster_loop.cancel(io);
 
+    {
+        var i = 0;
+        errdefer {
+            for (self.listeners[0..i]) |listener| {
+                listener.shutdown(io);
+            }
+        }
+        for (self.listeners) |listener| {
+            try listener.listen(io);
+            i += 1;
+        }
+    }
+
     return self;
 }
 
 pub fn deinit(self: *Discovery) void {
+    for (self.listeners) |listener| {
+        listener.shutdown(self.io) catch {};
+    }
     self.fut_broadcaster_loop.cancel(self.io);
     self.allocator.destroy(self);
 }
