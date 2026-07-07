@@ -139,7 +139,12 @@ fn consume_thread(
     var tx = try storage.begin(io);
     errdefer tx.rollback(io) catch {};
 
-    while (true) {
+    var blocks_len_buf: [8]u8 = undefined;
+    try reader.readSliceAll(&blocks_len_buf);
+    const blocks_len = std.mem.readInt(usize, &blocks_len_buf, .little);
+
+    var i: usize = 0;
+    while (i < blocks_len) : (i += 1) {
         const block = Storage.Block.deserialize(allocator, reader) catch |err| {
             if (err == error.EndOfStream) {
                 break;
@@ -171,6 +176,7 @@ fn publish_thread(
         allocator.free(blocks);
     }
 
+    try writer.writeInt(usize, blocks.len, .little);
     for (blocks) |block| {
         try block.serialize(writer);
     }
