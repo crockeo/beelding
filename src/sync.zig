@@ -175,3 +175,52 @@ fn publish_thread(
         try block.serialize(writer);
     }
 }
+
+test "sync simple empty" {
+    const Buffer = @import("Buffer.zig");
+    const MemoryStorage = @import("storage/MemoryStorage.zig");
+
+    const key_pair_1 = Ed25519.KeyPair.generate(std.testing.io);
+    const key_pair_2 = Ed25519.KeyPair.generate(std.testing.io);
+
+    const profile_1 = Profile{
+        .key_pair = key_pair_1,
+        .trusted_public_keys = &.{key_pair_2.public_key},
+    };
+    const profile_2 = Profile{
+        .key_pair = key_pair_2,
+        .trusted_public_keys = &.{key_pair_1.public_key},
+    };
+
+    var storage_1 = MemoryStorage.init(std.testing.allocator);
+    defer storage_1.deinit();
+
+    var storage_2 = MemoryStorage.init(std.testing.allocator);
+    storage_2.deinit();
+
+    var buf_1_raw: [8192]u8 = undefined;
+    var buf_1 = Buffer.init(std.testing.io, &buf_1_raw);
+
+    var buf_2_raw: [8192]u8 = undefined;
+    var buf_2 = Buffer.init(std.testing.io, &buf_2_raw);
+
+    var sync_1 = try std.testing.io.concurrent(sync, .{
+        std.testing.allocator,
+        std.testing.io,
+        profile_1,
+        &storage_1.interface,
+        &buf_2.reader,
+        &buf_1.writer,
+    });
+    var sync_2 = try std.testing.io.concurrent(sync, .{
+        std.testing.allocator,
+        std.testing.io,
+        profile_2,
+        &storage_2.interface,
+        &buf_1.reader,
+        &buf_2.writer,
+    });
+
+    try sync_1.await(std.testing.io);
+    try sync_2.await(std.testing.io);
+}
