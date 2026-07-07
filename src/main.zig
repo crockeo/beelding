@@ -22,7 +22,11 @@ const Operation = union(enum) {
 };
 
 pub fn main(init: std.process.Init) !void {
-    var config = try Config.load_default(init.gpa, init.io, init.environ_map);
+    var config =
+        if (init.environ_map.get("BEELDING_CONFIG_PATH")) |config_path|
+            try Config.load(init.gpa, init.io, config_path)
+        else
+            try Config.load_default(init.gpa, init.io, init.environ_map);
     defer config.deinit(init.gpa);
 
     const profile = try Profile.load_or_generate(init.io, config);

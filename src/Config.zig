@@ -54,6 +54,16 @@ pub fn load_default(
     return try raw_config.realize(allocator);
 }
 
+pub fn load(allocator: std.mem.Allocator, io: Io, config_path: []const u8) !Config {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const config_file = try Io.Dir.openFileAbsolute(io, config_path, .{});
+    defer config_file.close(io);
+    const raw_config = try RawConfig.load(arena.allocator(), io, config_file);
+    return try raw_config.realize(allocator);
+}
+
 pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
     allocator.free(self.private_key_path);
     allocator.free(self.trusted_public_keys);
