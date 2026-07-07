@@ -196,7 +196,7 @@ test "sync simple empty" {
     defer storage_1.deinit();
 
     var storage_2 = MemoryStorage.init(std.testing.allocator);
-    storage_2.deinit();
+    defer storage_2.deinit();
 
     var buf_1_raw: [8192]u8 = undefined;
     var buf_1 = Buffer.init(std.testing.io, &buf_1_raw);
