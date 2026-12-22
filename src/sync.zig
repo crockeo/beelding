@@ -8,6 +8,7 @@ const Config = @import("Config.zig");
 const Profile = @import("Profile.zig");
 const Storage = @import("Storage.zig");
 
+const BLOCK_DELIMITER = 0;
 const CHALLENGE_WIDTH = 64;
 const NOISE_WIDTH = 32;
 
@@ -139,18 +140,17 @@ fn consume_thread(
     var tx = try storage.begin(io);
     errdefer tx.rollback(io) catch {};
 
-    var blocks_len_buf: [8]u8 = undefined;
-    try reader.readSliceAll(&blocks_len_buf);
-    const blocks_len = std.mem.readInt(usize, &blocks_len_buf, .little);
+    var frame = Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
 
-    var i: usize = 0;
-    while (i < blocks_len) : (i += 1) {
-        const block = Storage.Block.deserialize(allocator, reader) catch |err| {
-            if (err == error.EndOfStream) {
-                break;
-            }
-            return err;
-        };
+    const blocks_len = try reader.takeInt(u64, .little);
+    for (0..blocks_len) |_| {
+        frame.clearRetainingCapacity();
+        _ = try reader.streamDelimiter(&frame.writer, BLOCK_DELIMITER);
+        reader.toss(1);
+
+        var frame_reader = Io.Reader.fixed(frame.written());
+        const block = try Storage.Block.deserialize(allocator, &frame_reader);
         defer block.deinit(allocator);
         try tx.set(io, block);
     }
@@ -176,9 +176,10 @@ fn publish_thread(
         allocator.free(blocks);
     }
 
-    try writer.writeInt(usize, blocks.len, .little);
+    try writer.writeInt(u64, blocks.len, .little);
     for (blocks) |block| {
         try block.serialize(writer);
+        try writer.writeByte(BLOCK_DELIMITER);
     }
     try writer.flush();
 }
