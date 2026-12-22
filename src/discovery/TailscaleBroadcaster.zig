@@ -58,7 +58,10 @@ fn broadcast(interface: *Discovery.Broadcaster, io: Io) Discovery.Error!void {
     try self.mutex.lock(io);
     defer self.mutex.unlock(io);
 
-    const packet = Discovery.Packet{ .public_key = self.profile.key_pair.public_key };
+    const packet = Discovery.Packet{
+        .public_key = self.profile.key_pair.public_key,
+        .sync_port = self.config.ip_port_config.sync_port_ingress,
+    };
     for (self.tailscale_peers) |peer| {
         // TODO: maybe capture errors and report the first/last one
         // instead of bailing after the first failure

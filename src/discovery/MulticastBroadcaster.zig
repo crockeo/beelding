@@ -27,7 +27,10 @@ pub fn init(config: Config, profile: Profile, socket: Io.net.Socket) MulticastBr
 
 fn broadcast(interface: *const Discovery.Broadcaster, io: Io) Discovery.Error!void {
     const self: *const MulticastBroadcaster = @fieldParentPtr("interface", interface);
-    const packet = Discovery.Packet{ .public_key = self.profile.key_pair.public_key };
+    const packet = Discovery.Packet{
+        .public_key = self.profile.key_pair.public_key,
+        .sync_port = self.config.ip_port_config.sync_port_ingress,
+    };
     try self.socket.send(
         io,
         &.{

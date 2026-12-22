@@ -29,9 +29,10 @@ pub const Packet = struct {
         244, 241, 233, 78,  34,  150, 250, 54,
     };
 
-    pub const SIZE = MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey);
+    pub const SIZE = MAGIC_BYTES.len + Ed25519.PublicKey.encoded_length + @sizeOf(u16);
 
     public_key: Ed25519.PublicKey,
+    sync_port: u16,
 
     pub fn from_buf(buf: []const u8) error{InvalidDiscoveryPacket}!Packet {
         if (buf.len != SIZE) {
@@ -40,10 +41,12 @@ pub const Packet = struct {
         if (!std.mem.eql(u8, buf[0..MAGIC_BYTES.len], &MAGIC_BYTES)) {
             return error.InvalidDiscoveryPacket;
         }
+        const public_key_end = MAGIC_BYTES.len + Ed25519.PublicKey.encoded_length;
         return .{
             .public_key = Ed25519.PublicKey.fromBytes(
-                buf[MAGIC_BYTES.len .. MAGIC_BYTES.len + @sizeOf(Ed25519.PublicKey)].*,
+                buf[MAGIC_BYTES.len..public_key_end].*,
             ) catch return error.InvalidDiscoveryPacket,
+            .sync_port = std.mem.readInt(u16, buf[public_key_end..SIZE], .big),
         };
     }
 
@@ -53,6 +56,7 @@ pub const Packet = struct {
             var our_writer = Io.Writer.fixed(&buf);
             our_writer.writeAll(&MAGIC_BYTES) catch unreachable;
             our_writer.writeAll(&self.public_key.toBytes()) catch unreachable;
+            our_writer.writeInt(u16, self.sync_port, .big) catch unreachable;
         }
         return buf;
     }

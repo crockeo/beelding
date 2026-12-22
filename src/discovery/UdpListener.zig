@@ -106,6 +106,8 @@ fn listen_loop(self: *UdpListener, io: Io) void {
                     break :blk;
                 }
             }
+            var addr = msg.from;
+            addr.setPort(packet.sync_port);
             self.peers.append(
                 self.allocator,
                 .{
@@ -113,7 +115,7 @@ fn listen_loop(self: *UdpListener, io: Io) void {
                         .vtable = &.{ .dial = IpPeer.dial },
                         .public_key = packet.public_key,
                     },
-                    .addr = msg.from,
+                    .addr = addr,
                 },
             ) catch |err| {
                 std.log.err("Failed to record new peer: {}", .{err});
