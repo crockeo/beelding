@@ -180,6 +180,7 @@ fn publish_thread(
     for (blocks) |block| {
         try block.serialize(writer);
     }
+    try writer.flush();
 }
 
 test "sync simple empty" {
