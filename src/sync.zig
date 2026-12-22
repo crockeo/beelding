@@ -152,6 +152,13 @@ fn consume_thread(
         var frame_reader = Io.Reader.fixed(frame.written());
         const block = try Storage.Block.deserialize(allocator, &frame_reader);
         defer block.deinit(allocator);
+
+        if (try tx.get(allocator, io, block.id)) |existing_block| {
+            defer existing_block.deinit(allocator);
+            if (!block.supersedes(&existing_block)) {
+                continue;
+            }
+        }
         try tx.set(io, block);
     }
 

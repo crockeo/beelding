@@ -101,6 +101,20 @@ pub const Block = struct {
         };
     }
 
+    pub fn supersedes(self: *const Block, other: *const Block) bool {
+        if (self.modified_at.nanoseconds != other.modified_at.nanoseconds) {
+            return self.modified_at.nanoseconds > other.modified_at.nanoseconds;
+        }
+        if (self.version != other.version) {
+            return self.version > other.version;
+        }
+        return switch (std.mem.order(u8, self.kind, other.kind)) {
+            .lt => false,
+            .eq => std.mem.order(u8, self.contents, other.contents) == .gt,
+            .gt => true,
+        };
+    }
+
     pub fn serialize(self: *const Block, writer: *Io.Writer) !void {
         var stringify = std.json.Stringify{ .writer = writer };
         try stringify.write(self.*);
