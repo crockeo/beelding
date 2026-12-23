@@ -82,6 +82,7 @@ pub const Block = struct {
 
     pub fn deinit(self: *const Block, allocator: std.mem.Allocator) void {
         allocator.free(self.contents);
+        allocator.free(self.kind);
     }
 
     pub fn dupe(self: *const Block, allocator: std.mem.Allocator) error{OutOfMemory}!Block {

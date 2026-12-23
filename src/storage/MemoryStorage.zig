@@ -132,9 +132,10 @@ pub const Transaction = struct {
                     block.deinit(self.parent.allocator);
                 }
             }
+            try pending_blocks.ensureTotalCapacity(self.allocator, self.store.count());
             var iter = self.store.valueIterator();
             while (iter.next()) |block| {
-                try pending_blocks.append(self.allocator, try block.dupe(self.parent.allocator));
+                pending_blocks.appendAssumeCapacity(try block.dupe(self.parent.allocator));
             }
         }
 
@@ -205,11 +206,9 @@ pub const Transaction = struct {
                 block.deinit(self.allocator);
             }
         }
+        try pending_blocks.ensureTotalCapacity(self.allocator, blocks.len);
         for (blocks) |block| {
-            try pending_blocks.append(
-                self.allocator,
-                try block.dupe(self.allocator),
-            );
+            pending_blocks.appendAssumeCapacity(try block.dupe(self.allocator));
         }
         for (pending_blocks.items) |block| {
             const gop = self.store.getOrPutAssumeCapacity(block.id);
