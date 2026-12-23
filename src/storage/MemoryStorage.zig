@@ -224,20 +224,41 @@ pub const Transaction = struct {
         const self: *Transaction = @fieldParentPtr("interface", t);
 
         var array = std.ArrayList(Storage.Block).empty;
-        errdefer array.deinit(allocator);
-
-        inline for (&.{ self.store, self.parent.store }) |store| {
-            var iter = store.valueIterator();
-            while (iter.next()) |block| {
-                if (block.node_modified_at.nanoseconds >= node_modified_since.nanoseconds) {
-                    const block_copy = try block.dupe(allocator);
-                    errdefer block_copy.deinit(allocator);
-                    try array.append(allocator, block_copy);
-                }
+        errdefer {
+            for (array.items) |block| {
+                block.deinit(allocator);
             }
+            array.deinit(allocator);
+        }
+
+        var iter = self.store.valueIterator();
+        while (iter.next()) |block| {
+            try append_since(allocator, &array, block, node_modified_since);
+        }
+
+        var parent_iter = self.parent.store.valueIterator();
+        while (parent_iter.next()) |block| {
+            if (self.store.contains(block.id)) {
+                continue;
+            }
+            try append_since(allocator, &array, block, node_modified_since);
         }
 
         return try array.toOwnedSlice(allocator);
+    }
+
+    fn append_since(
+        allocator: std.mem.Allocator,
+        array: *std.ArrayList(Storage.Block),
+        block: *const Storage.Block,
+        node_modified_since: Timestamp,
+    ) Storage.Error!void {
+        if (block.node_modified_at.nanoseconds < node_modified_since.nanoseconds) {
+            return;
+        }
+        const block_copy = try block.dupe(allocator);
+        errdefer block_copy.deinit(allocator);
+        try array.append(allocator, block_copy);
     }
 };
 
