@@ -184,7 +184,7 @@ fn broadcaster_loop(self: *Discovery) void {
                 std.log.err("Failed to broadcast: {}", .{err});
             };
         }
-        Io.sleep(self.io, .fromSeconds(5), .cpu_thread) catch break;
+        Io.sleep(self.io, .fromSeconds(5), .awake) catch break;
     }
 }
 
@@ -195,7 +195,9 @@ pub fn peers(
     var peers_array = std.ArrayList(*const Peer).empty;
     errdefer peers_array.deinit(allocator);
     for (self.listeners) |listener| {
-        try peers_array.appendSlice(allocator, try listener.active_peers(allocator, self.io));
+        const listener_peers = try listener.active_peers(allocator, self.io);
+        defer allocator.free(listener_peers);
+        try peers_array.appendSlice(allocator, listener_peers);
     }
     return peers_array.toOwnedSlice(allocator);
 }

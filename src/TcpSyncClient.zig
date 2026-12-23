@@ -50,9 +50,8 @@ fn dial_loop(self: *TcpSyncClient) void {
                 break;
             }
             std.log.err("Failed to sync to peers: {}", .{err});
-            continue;
         };
-        self.io.sleep(.fromSeconds(1), .cpu_thread) catch break;
+        self.io.sleep(.fromSeconds(1), .awake) catch break;
     }
 }
 
@@ -62,17 +61,25 @@ fn dial(self: *TcpSyncClient) !void {
 
     std.log.info("Syncing with {d} peer(s)...", .{peers.len});
     for (peers) |peer| {
-        std.log.info("Syncing with {s}", .{peer.public_key.bytes});
-
-        var stream = try peer.dial(self.allocator, self.io);
-        defer stream.close(self.io);
-        try sync.sync(
-            self.allocator,
-            self.io,
-            self.profile,
-            self.storage,
-            stream.reader,
-            stream.writer,
-        );
+        std.log.info("Syncing with {x}", .{&peer.public_key.bytes});
+        self.dial_peer(peer) catch |err| {
+            if (err == Io.Cancelable.Canceled) {
+                return err;
+            }
+            std.log.err("Failed to sync with {x}: {}", .{ &peer.public_key.bytes, err });
+        };
     }
+}
+
+fn dial_peer(self: *TcpSyncClient, peer: *const Discovery.Peer) !void {
+    var stream = try peer.dial(self.allocator, self.io);
+    defer stream.close(self.io);
+    try sync.sync(
+        self.allocator,
+        self.io,
+        self.profile,
+        self.storage,
+        stream.reader,
+        stream.writer,
+    );
 }

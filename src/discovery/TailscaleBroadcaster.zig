@@ -74,7 +74,7 @@ fn discovery_loop(self: *TailscaleBroadcaster) void {
         self.discovery_impl() catch |err| {
             std.log.err("Failed to discover tailscale peers: {}", .{err});
         };
-        self.io.sleep(.fromSeconds(5), .cpu_thread) catch break;
+        self.io.sleep(.fromSeconds(5), .awake) catch break;
     }
 }
 
