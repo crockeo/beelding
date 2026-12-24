@@ -2,9 +2,9 @@ const std = @import("std");
 const Io = std.Io;
 
 const beelding = @import("beelding");
-const MemoryStorage = beelding.components.storage.MemoryStorage;
 const Node = beelding.Node;
 const Profile = beelding.Profile;
+const SqliteStorage = beelding.components.storage.SqliteStorage;
 const Storage = beelding.interfaces.Storage;
 const StreamSync = beelding.components.sync.StreamSync;
 const TcpTransport = beelding.components.transport.TcpTransport;
@@ -37,7 +37,10 @@ pub fn main(init: std.process.Init) !void {
 
     const ports = config.ip_port_config;
 
-    var storage = try MemoryStorage.init(init.gpa, &.{});
+    if (std.fs.path.dirname(config.database_path)) |database_directory| {
+        try Io.Dir.cwd().createDirPath(init.io, database_directory);
+    }
+    var storage = try SqliteStorage.init(init.gpa, config.database_path, &.{});
     defer storage.deinit();
 
     var discovery = try UdpDiscovery.init(

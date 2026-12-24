@@ -25,6 +25,9 @@ pub const IpPortConfig = struct {
 /// This is typically left unset, and nodes use the default ports.
 ip_port_config: IpPortConfig = .{},
 
+/// The path to the SQLite database which stores this machine's blocks.
+database_path: []const u8,
+
 /// The path to the private key file which identifies this machine.
 private_key_path: []const u8,
 
@@ -64,6 +67,7 @@ pub fn load(allocator: std.mem.Allocator, io: Io, config_path: []const u8) !Conf
 }
 
 pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
+    allocator.free(self.database_path);
     allocator.free(self.private_key_path);
     allocator.free(self.trusted_public_keys);
 }
@@ -74,6 +78,7 @@ pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
 
 const RawConfig = struct {
     ip_port_config: IpPortConfig = .{},
+    database_path: ?[]const u8 = null,
     private_key_path: ?[]const u8 = null,
     trusted_public_keys: ?[]const []const u8 = null,
 
@@ -89,15 +94,21 @@ const RawConfig = struct {
     }
 
     fn realize(self: RawConfig, allocator: std.mem.Allocator) !Config {
-        const private_key_path = blk: {
-            const home = try path.get_home(allocator);
-            defer allocator.free(home);
-            break :blk try path.expand_home(
-                allocator,
-                home,
-                (self.private_key_path orelse "~/.config/beelding/node_key"),
-            );
-        };
+        const home = try path.get_home(allocator);
+        defer allocator.free(home);
+
+        const database_path = try path.expand_home(
+            allocator,
+            home,
+            self.database_path orelse "~/.local/share/beelding/beelding.db",
+        );
+        errdefer allocator.free(database_path);
+
+        const private_key_path = try path.expand_home(
+            allocator,
+            home,
+            self.private_key_path orelse "~/.config/beelding/node_key",
+        );
         errdefer allocator.free(private_key_path);
 
         const trusted_public_keys = blk: {
@@ -115,6 +126,7 @@ const RawConfig = struct {
 
         return .{
             .ip_port_config = self.ip_port_config,
+            .database_path = database_path,
             .private_key_path = private_key_path,
             .trusted_public_keys = trusted_public_keys,
         };
