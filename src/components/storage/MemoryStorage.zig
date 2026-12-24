@@ -113,14 +113,12 @@ fn create_record(self: *const MemoryStorage, block: Storage.Block, sequence: u64
         index_key.* = try self.create_index_key(allocator, index, &owned_block);
     }
 
-    var sequence_key: [8]u8 = undefined;
-    std.mem.writeInt(u64, &sequence_key, sequence, .big);
     return .{
         .arena = arena,
         .block = owned_block,
         .index_keys = index_keys,
         .sequence = sequence,
-        .sequence_key = sequence_key,
+        .sequence_key = Storage.sequence_key(sequence),
     };
 }
 

@@ -101,6 +101,22 @@ pub const Block = struct {
     kind: []const u8,
     version: u16,
     contents: ?[]const u8,
+
+    pub fn supersedes(self: *const Block, other: *const Block) bool {
+        if (self.modified_at.nanoseconds != other.modified_at.nanoseconds) {
+            return self.modified_at.nanoseconds > other.modified_at.nanoseconds;
+        }
+        const contents = self.contents orelse return other.contents != null;
+        const other_contents = other.contents orelse return false;
+        if (self.version != other.version) {
+            return self.version > other.version;
+        }
+        return switch (std.mem.order(u8, self.kind, other.kind)) {
+            .lt => false,
+            .eq => std.mem.order(u8, contents, other_contents) == .gt,
+            .gt => true,
+        };
+    }
 };
 
 pub const Entry = struct {
@@ -108,6 +124,12 @@ pub const Entry = struct {
     sequence: u64,
     key: []const u8,
 };
+
+pub fn sequence_key(sequence: u64) [8]u8 {
+    var key: [8]u8 = undefined;
+    std.mem.writeInt(u64, &key, sequence, .big);
+    return key;
+}
 
 pub const Index = struct {
     name: []const u8,
