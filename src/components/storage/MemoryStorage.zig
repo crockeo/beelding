@@ -375,3 +375,36 @@ const Transaction = struct {
         };
     }
 };
+
+test "storage test suite" {
+    const test_suite = @import("test_suite.zig");
+
+    const MemoryHarness = struct {
+        interface: test_suite.Harness = .{
+            .vtable = &.{ .open = open, .close = close, .reset = reset },
+            .is_persistent = false,
+        },
+        storage: MemoryStorage = undefined,
+
+        fn open(
+            h: *test_suite.Harness,
+            allocator: std.mem.Allocator,
+            _: Io,
+            indexes: []const Storage.Index,
+        ) anyerror!*Storage {
+            const self: *@This() = @fieldParentPtr("interface", h);
+            self.storage = try .init(allocator, indexes);
+            return &self.storage.interface;
+        }
+
+        fn close(h: *test_suite.Harness, _: Io) void {
+            const self: *@This() = @fieldParentPtr("interface", h);
+            self.storage.deinit();
+        }
+
+        fn reset(_: *test_suite.Harness, _: Io) anyerror!void {}
+    };
+
+    var harness = MemoryHarness{};
+    try test_suite.run(std.testing.allocator, std.testing.io, &harness.interface);
+}
