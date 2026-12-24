@@ -10,6 +10,7 @@ vtable: *const VTable,
 
 pub const Error = Io.Cancelable ||
     std.mem.Allocator.Error || error{
+    TransactionFinished,
     UnknownIndex,
 };
 
@@ -28,45 +29,69 @@ pub fn wait(self: *Storage, io: Io, after: u64) Error!u64 {
 
 pub const Transaction = struct {
     vtable: *const Transaction.VTable,
+    finished: bool = false,
 
     pub const Mode = enum { read, write };
 
     pub const VTable = struct {
-        get: *const fn (t: *Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) Error![]const Entry,
-        query: *const fn (t: *Transaction, allocator: std.mem.Allocator, io: Io, q: Query) Error![]const Entry,
+        get: *const fn (t: *Transaction, arena: std.mem.Allocator, io: Io, ids: []const UUID) Error![]const Entry,
+        query: *const fn (t: *Transaction, arena: std.mem.Allocator, io: Io, q: Query) Error![]const Entry,
         set: *const fn (t: *Transaction, io: Io, blocks: []const Block) Error!void,
-        get_local: *const fn (t: *Transaction, allocator: std.mem.Allocator, io: Io, key: []const u8) Error!?[]const u8,
+        get_local: *const fn (t: *Transaction, arena: std.mem.Allocator, io: Io, key: []const u8) Error!?[]const u8,
         set_local: *const fn (t: *Transaction, io: Io, key: []const u8, value: []const u8) Error!void,
         commit: *const fn (t: *Transaction, io: Io) Error!void,
         rollback: *const fn (t: *Transaction, io: Io) void,
+        deinit: *const fn (t: *Transaction) void,
     };
 
-    pub fn get(self: *Transaction, allocator: std.mem.Allocator, io: Io, ids: []const UUID) Error![]const Entry {
-        return self.vtable.get(self, allocator, io, ids);
+    pub fn get(self: *Transaction, arena: std.mem.Allocator, io: Io, ids: []const UUID) Error![]const Entry {
+        try self.check_active();
+        return self.vtable.get(self, arena, io, ids);
     }
 
-    pub fn query(self: *Transaction, allocator: std.mem.Allocator, io: Io, q: Query) Error![]const Entry {
-        return self.vtable.query(self, allocator, io, q);
+    pub fn query(self: *Transaction, arena: std.mem.Allocator, io: Io, q: Query) Error![]const Entry {
+        try self.check_active();
+        return self.vtable.query(self, arena, io, q);
     }
 
     pub fn set(self: *Transaction, io: Io, blocks: []const Block) Error!void {
+        try self.check_active();
         return self.vtable.set(self, io, blocks);
     }
 
-    pub fn get_local(self: *Transaction, allocator: std.mem.Allocator, io: Io, key: []const u8) Error!?[]const u8 {
-        return self.vtable.get_local(self, allocator, io, key);
+    pub fn get_local(self: *Transaction, arena: std.mem.Allocator, io: Io, key: []const u8) Error!?[]const u8 {
+        try self.check_active();
+        return self.vtable.get_local(self, arena, io, key);
     }
 
     pub fn set_local(self: *Transaction, io: Io, key: []const u8, value: []const u8) Error!void {
+        try self.check_active();
         return self.vtable.set_local(self, io, key, value);
     }
 
     pub fn commit(self: *Transaction, io: Io) Error!void {
-        return self.vtable.commit(self, io);
+        try self.check_active();
+        try self.vtable.commit(self, io);
+        self.finished = true;
     }
 
-    pub fn rollback(self: *Transaction, io: Io) void {
-        return self.vtable.rollback(self, io);
+    pub fn rollback(self: *Transaction, io: Io) Error!void {
+        try self.check_active();
+        self.vtable.rollback(self, io);
+        self.finished = true;
+    }
+
+    pub fn deinit(self: *Transaction, io: Io) void {
+        if (!self.finished) {
+            self.vtable.rollback(self, io);
+        }
+        self.vtable.deinit(self);
+    }
+
+    fn check_active(self: *const Transaction) Error!void {
+        if (self.finished) {
+            return error.TransactionFinished;
+        }
     }
 };
 
