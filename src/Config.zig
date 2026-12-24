@@ -18,7 +18,7 @@ pub const IpPortConfig = struct {
     /// The port that is used for sync ingress.
     /// Used for listening to inbound sync streams.
     /// Advertised to peers in discovery datagrams, so that they know which port to dial.
-    sync_port_ingress: u16 = 47459,
+    sync_port_ingress: u16 = 0,
 };
 
 /// Configure ingress and egress for IP ports (TCP and UDP).

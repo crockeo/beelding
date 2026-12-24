@@ -1,17 +1,16 @@
 const std = @import("std");
 const Io = std.Io;
 
+const beelding = @import("beelding");
+const MemoryStorage = beelding.components.storage.MemoryStorage;
+const Node = beelding.Node;
+const Profile = beelding.Profile;
+const StreamSync = beelding.components.sync.StreamSync;
+const TcpTransport = beelding.components.transport.TcpTransport;
+const UUID = beelding.UUID;
+const UdpDiscovery = beelding.components.discovery.UdpDiscovery;
+
 const Config = @import("Config.zig");
-const Discovery = @import("Discovery.zig");
-const MemoryStorage = @import("storage/MemoryStorage.zig");
-const MulticastBroadcaster = @import("discovery/MulticastBroadcaster.zig");
-const Profile = @import("Profile.zig");
-const TailscaleBroadcaster = @import("discovery/TailscaleBroadcaster.zig");
-const TcpSyncClient = @import("TcpSyncClient.zig");
-const TcpSyncServer = @import("TcpSyncServer.zig");
-const UUID = @import("UUID.zig");
-const UdpListener = @import("discovery/UdpListener.zig");
-const sync = @import("sync.zig");
 
 const GetOperation = struct { key: UUID };
 const SetOperation = struct { key: UUID, contents: []const u8 };
@@ -29,66 +28,37 @@ pub fn main(init: std.process.Init) !void {
             try Config.load_default(init.gpa, init.io, init.environ_map);
     defer config.deinit(init.gpa);
 
-    const profile = try Profile.load_or_generate(init.io, config);
-
-    const addr = Io.net.IpAddress{ .ip4 = .{
-        .bytes = [4]u8{ 0, 0, 0, 0 },
-        .port = config.ip_port_config.discovery_port_ingress,
-    } };
-    var socket = try addr.bind(init.io, .{
-        .allow_broadcast = true,
-        .mode = .dgram,
-        .protocol = .udp,
-    });
-    defer socket.close(init.io);
-
-    var multicast_broadcaster = MulticastBroadcaster.init(config, profile, socket);
-    var tailscale_broadcaster = try TailscaleBroadcaster.init(
-        init.gpa,
+    const profile = try Profile.load_or_generate(
         init.io,
-        config,
-        profile,
-        socket,
+        config.private_key_path,
+        config.trusted_public_keys,
     );
-    defer tailscale_broadcaster.deinit();
 
-    var udp_listener = UdpListener.init(init.gpa, socket);
+    const ports = config.ip_port_config;
 
-    var discovery = try Discovery.init(
-        init.gpa,
-        init.io,
-        config,
-        profile,
-        &.{
-            &multicast_broadcaster.interface,
-            &tailscale_broadcaster.interface,
-        },
-        &.{
-            &udp_listener.interface,
-        },
-    );
-    defer discovery.deinit();
-
-    var storage = MemoryStorage.init(init.gpa);
+    var storage = try MemoryStorage.init(init.gpa, &.{});
     defer storage.deinit();
 
-    var tcp_sync_client = try TcpSyncClient.init(
+    var discovery = try UdpDiscovery.init(
         init.gpa,
         init.io,
-        profile,
-        discovery,
-        &storage.interface,
+        try .parse("0.0.0.0", ports.discovery_port_ingress),
+        &.{try .parse("255.255.255.255", ports.discovery_port_egress)},
     );
-    defer tcp_sync_client.deinit();
+    defer discovery.deinit(init.io);
 
-    var tcp_sync_server = try TcpSyncServer.init(
-        init.gpa,
-        init.io,
-        config,
-        profile,
-        &storage.interface,
-    );
-    defer tcp_sync_server.deinit(init.io);
+    var transport = try TcpTransport.init(init.io, try .parse("0.0.0.0", ports.sync_port_ingress));
+    defer transport.deinit(init.io);
+
+    var sync = StreamSync.init(&transport.interface, .{});
+
+    const node = try Node.init(init.gpa, init.io, .{
+        .profile = profile,
+        .storage = &storage.interface,
+        .discoveries = &.{&discovery.interface},
+        .syncs = &.{&sync.interface},
+    });
+    defer node.deinit();
 
     var stdin = Io.File.stdin();
     defer stdin.close(init.io);
@@ -118,9 +88,5 @@ pub fn main(init: std.process.Init) !void {
 }
 
 test "ref all" {
-    _ = @import("Buffer.zig");
-    _ = @import("sync.zig");
-    std.testing.refAllDecls(@import("UUID.zig"));
     std.testing.refAllDecls(@import("path.zig"));
-    std.testing.refAllDecls(@import("storage/MemoryStorage.zig"));
 }
