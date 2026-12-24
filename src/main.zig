@@ -5,6 +5,7 @@ const beelding = @import("beelding");
 const MemoryStorage = beelding.components.storage.MemoryStorage;
 const Node = beelding.Node;
 const Profile = beelding.Profile;
+const Storage = beelding.interfaces.Storage;
 const StreamSync = beelding.components.sync.StreamSync;
 const TcpTransport = beelding.components.transport.TcpTransport;
 const UUID = beelding.UUID;
@@ -77,14 +78,38 @@ pub fn main(init: std.process.Init) !void {
             continue;
         };
         switch (operation) {
-            .get => |get| {
-                std.log.info("get {}", .{get});
-            },
-            .set => |set| {
-                std.log.info("set {}", .{set});
-            },
+            .get => |op| try get(arena.allocator(), init.io, &storage.interface, op),
+            .set => |op| try set(init.io, &storage.interface, op),
         }
     }
+}
+
+fn get(arena: std.mem.Allocator, io: Io, storage: *Storage, operation: GetOperation) !void {
+    const transaction = try storage.begin(io, .read);
+    defer transaction.deinit(io);
+
+    const entries = try transaction.get(arena, io, &.{operation.key});
+    const contents = if (entries.len > 0) entries[0].block.contents else null;
+    if (contents) |c| {
+        std.log.info("{s} = {s}", .{ operation.key.as_string(), c });
+    } else {
+        std.log.info("{s} not found", .{operation.key.as_string()});
+    }
+}
+
+fn set(io: Io, storage: *Storage, operation: SetOperation) !void {
+    const transaction = try storage.begin(io, .write);
+    defer transaction.deinit(io);
+
+    try transaction.set(io, &.{.{
+        .id = operation.key,
+        .modified_at = .now(io, .real),
+        .kind = "beelding:cli",
+        .version = 1,
+        .contents = operation.contents,
+    }});
+    try transaction.commit(io);
+    std.log.info("{s} saved", .{operation.key.as_string()});
 }
 
 test "ref all" {
