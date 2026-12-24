@@ -10,6 +10,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    module.linkSystemLibrary("sqlite3", .{});
 
     const exe = b.addExecutable(.{
         .name = "beelding",

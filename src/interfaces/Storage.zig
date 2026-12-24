@@ -10,6 +10,7 @@ vtable: *const VTable,
 
 pub const Error = Io.Cancelable ||
     std.mem.Allocator.Error || error{
+    StorageFailed,
     TransactionFinished,
     UnknownIndex,
 };

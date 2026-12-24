@@ -26,6 +26,7 @@
             packages = [
               pkgs.just
               pkgs.ripgrep
+              pkgs.sqlite
               pkgs.watchexec
               zig
               zls.packages.${system}.zls
