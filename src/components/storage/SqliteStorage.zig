@@ -21,7 +21,7 @@ sequence: u64,
 write_mutex: Io.Mutex,
 
 pub fn init(allocator: std.mem.Allocator, path: []const u8, indexes: []const Storage.Index) !SqliteStorage {
-    const owned_path = try allocator.dupeZ(u8, path);
+    const owned_path = try allocator.dupeSentinel(u8, path, 0);
     errdefer allocator.free(owned_path);
 
     const owned_indexes = try allocator.dupe(Storage.Index, indexes);

@@ -40,7 +40,7 @@ pub const Connection = struct {
             .ok, .row, .done => {},
             .out_of_memory => return error.OutOfMemory,
             else => {
-                std.log.err("SQLite failed with code {d}: {s}", .{ @intFromEnum(result), sqlite3_errmsg(self.handle) });
+                std.log.err("SQLite failed with code {d}: {s}", .{ @backingInt(result), sqlite3_errmsg(self.handle) });
                 return error.StorageFailed;
             },
         }

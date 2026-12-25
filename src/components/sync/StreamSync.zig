@@ -448,7 +448,7 @@ const Session = struct {
     fn update(self: *const Session, state: anytype, sender: Role, index: u64, payload: []const u8) void {
         state.update("beelding/sync/1");
         state.update(&self.hellos);
-        state.update(&.{@intFromEnum(sender)});
+        state.update(&.{@backingInt(sender)});
         state.update(&std.mem.toBytes(std.mem.nativeToBig(u64, index)));
         state.update(payload);
     }

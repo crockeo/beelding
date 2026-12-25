@@ -7,7 +7,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     zls = {
-      url = "github:zigtools/zls/0.16.0";
+      url = "github:zigtools/zls/0.17.1";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         zig-flake.follows = "zig-flake";
@@ -19,7 +19,7 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        zig = zig-flake.packages.${system}.zig_0_16_0;
+        zig = zig-flake.packages.${system}.zig_0_17_1;
       in
         {
           devShells.default = pkgs.mkShell {

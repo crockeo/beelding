@@ -90,7 +90,13 @@ const RawConfig = struct {
             _ = try reader.interface.stream(&writer.writer, .unlimited);
             break :blk try writer.toOwnedSliceSentinel(0);
         };
-        return try std.zon.parse.fromSliceAlloc(RawConfig, allocator, contents, null, .{});
+        var diagnostics: std.zon.parse.Diagnostics = undefined;
+        return try std.zon.parse.fromSlice(RawConfig, .{
+            .gpa = allocator,
+            .arena = allocator,
+            .source = contents,
+            .diagnostics = &diagnostics,
+        });
     }
 
     fn realize(self: RawConfig, allocator: std.mem.Allocator) !Config {

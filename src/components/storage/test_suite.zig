@@ -18,12 +18,12 @@ pub const Harness = struct {
 
 pub fn run(allocator: std.mem.Allocator, io: Io, harness: *Harness) !void {
     var failures: usize = 0;
-    inline for (@typeInfo(cases).@"struct".decls) |decl| {
-        try run_case(allocator, io, harness, decl.name, @field(cases, decl.name), &failures);
+    inline for (comptime std.meta.declarations(cases)) |name| {
+        try run_case(allocator, io, harness, name, @field(cases, name), &failures);
     }
     if (harness.is_persistent) {
-        inline for (@typeInfo(persistent_cases).@"struct".decls) |decl| {
-            try run_case(allocator, io, harness, decl.name, @field(persistent_cases, decl.name), &failures);
+        inline for (comptime std.meta.declarations(persistent_cases)) |name| {
+            try run_case(allocator, io, harness, name, @field(persistent_cases, name), &failures);
         }
     }
     if (failures > 0) {
