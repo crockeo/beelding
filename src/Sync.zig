@@ -1,14 +1,14 @@
-const StreamSync = @This();
+const Sync = @This();
 
 const std = @import("std");
 const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
 
-const Profile = @import("../../Profile.zig");
-const Storage = @import("../../interfaces/Storage.zig");
-const Sync = @import("../../interfaces/Sync.zig");
-const Transport = @import("../../interfaces/Transport.zig");
-const UUID = @import("../../UUID.zig");
+const Profile = @import("Profile.zig");
+const Storage = @import("interfaces/Storage.zig");
+const Transport = @import("interfaces/Transport.zig");
+const UUID = @import("UUID.zig");
+const with_timeout = @import("timeout.zig").with_timeout;
 
 const FRAME_DELIMITER = 0;
 const MAX_HANDSHAKE_FRAME_SIZE = 4096;
@@ -19,9 +19,26 @@ const STORAGE_ID_KEY = "beelding/sync/storage_id";
 pub const Options = struct {
     batch_blocks: usize = 100,
     batch_bytes: usize = 1024 * 1024,
-    dial_timeout: Io.Duration = .fromSeconds(5),
     handshake_timeout: Io.Duration = .fromSeconds(5),
     idle_timeout: Io.Duration = .fromSeconds(30),
+};
+
+pub const Context = struct {
+    allocator: std.mem.Allocator,
+    profile: Profile,
+    storage: *Storage,
+};
+
+pub const Role = enum(u8) {
+    dialer,
+    accepter,
+
+    fn other(self: Role) Role {
+        return switch (self) {
+            .dialer => .accepter,
+            .accepter => .dialer,
+        };
+    }
 };
 
 const Hello = struct {
@@ -41,101 +58,12 @@ const Batch = struct {
     last: bool,
 };
 
-const Role = enum(u8) {
-    dialer,
-    accepter,
+options: Options = .{},
 
-    fn other(self: Role) Role {
-        return switch (self) {
-            .dialer => .accepter,
-            .accepter => .dialer,
-        };
-    }
-};
-
-interface: Sync,
-options: Options,
-transport: *Transport,
-
-pub fn init(transport: *Transport, options: Options) StreamSync {
-    return .{
-        .interface = .{
-            .vtable = &.{
-                .definition = &definition,
-                .listen = &listen,
-                .sync = &sync,
-            },
-        },
-        .options = options,
-        .transport = transport,
-    };
-}
-
-fn definition(s: *Sync) Sync.Definition {
-    const self: *StreamSync = @alignCast(@fieldParentPtr("interface", s));
-    return self.transport.definition();
-}
-
-fn listen(s: *Sync, io: Io, context: Sync.Context) Sync.Error!void {
-    const self: *StreamSync = @alignCast(@fieldParentPtr("interface", s));
-
-    var connections = Io.Group.init;
-    defer connections.cancel(io);
-
-    while (true) {
-        const connection = self.transport.accept(context.allocator, io) catch |err| {
-            if (err == error.Canceled) {
-                return error.Canceled;
-            }
-            std.log.err("Failed to accept sync connection: {}", .{err});
-            try io.sleep(.fromSeconds(1), .awake);
-            continue;
-        };
-        connections.concurrent(io, serve, .{ self, io, context, connection }) catch |err| {
-            std.log.err("Failed to serve sync connection: {}", .{err});
-            connection.close(io);
-        };
-    }
-}
-
-fn serve(
-    self: *StreamSync,
+pub fn run(
+    self: *const Sync,
     io: Io,
-    context: Sync.Context,
-    connection: *Transport.Connection,
-) Io.Cancelable!void {
-    defer connection.close(io);
-    self.exchange(io, context, connection, .accepter, null) catch |err| {
-        if (err == error.Canceled) {
-            return error.Canceled;
-        }
-        std.log.err("Failed to serve sync: {}", .{err});
-    };
-}
-
-fn sync(s: *Sync, io: Io, context: Sync.Context, peer: Sync.Peer) Sync.Error!void {
-    const self: *StreamSync = @alignCast(@fieldParentPtr("interface", s));
-
-    var connection: ?*Transport.Connection = null;
-    defer if (connection) |c| c.close(io);
-    try with_timeout(void, io, self.options.dial_timeout, dial, .{ self, io, context, peer, &connection });
-    try self.exchange(io, context, connection.?, .dialer, peer.public_key);
-}
-
-fn dial(
-    self: *StreamSync,
-    io: Io,
-    context: Sync.Context,
-    peer: Sync.Peer,
-    connection: *?*Transport.Connection,
-) anyerror!void {
-    connection.* = try self.transport.dial(context.allocator, io, peer);
-}
-
-fn exchange(
-    self: *StreamSync,
-    io: Io,
-    context: Sync.Context,
+    context: Context,
     connection: *Transport.Connection,
     role: Role,
     expected_peer: ?Ed25519.PublicKey,
@@ -168,9 +96,9 @@ fn exchange(
 }
 
 fn send_batches(
-    self: *StreamSync,
+    self: *const Sync,
     io: Io,
-    context: Sync.Context,
+    context: Context,
     session: *Session,
     storage_id: UUID,
     position: Position,
@@ -193,10 +121,10 @@ fn send_batches(
 }
 
 fn load_batch(
-    self: *StreamSync,
+    self: *const Sync,
     arena: std.mem.Allocator,
     io: Io,
-    context: Sync.Context,
+    context: Context,
     storage_id: UUID,
     after: u64,
 ) !Batch {
@@ -228,7 +156,7 @@ fn load_batch(
     };
 }
 
-fn receive_batches(self: *StreamSync, io: Io, context: Sync.Context, session: *Session) anyerror!void {
+fn receive_batches(self: *const Sync, io: Io, context: Context, session: *Session) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(context.allocator);
     defer arena.deinit();
 
@@ -250,7 +178,7 @@ fn receive_batches(self: *StreamSync, io: Io, context: Sync.Context, session: *S
 fn save_batch(
     arena: std.mem.Allocator,
     io: Io,
-    context: Sync.Context,
+    context: Context,
     peer_public_key: Ed25519.PublicKey,
     batch: Batch,
 ) !void {
@@ -307,7 +235,7 @@ fn position_key(
     return POSITION_KEY_PREFIX.* ++ std.fmt.bytesToHex(peer_public_key.toBytes(), .lower);
 }
 
-fn load_storage_id(io: Io, context: Sync.Context) !UUID {
+fn load_storage_id(io: Io, context: Context) !UUID {
     var arena = std.heap.ArenaAllocator.init(context.allocator);
     defer arena.deinit();
 
@@ -329,7 +257,7 @@ const Handshake = struct {
 
     fn perform(
         io: Io,
-        context: Sync.Context,
+        context: Context,
         connection: *Transport.Connection,
         role: Role,
         expected_peer: ?Ed25519.PublicKey,
@@ -469,30 +397,4 @@ fn read_frame(
     _ = try connection.reader.streamDelimiterLimit(&frame.writer, FRAME_DELIMITER, limit);
     _ = try connection.reader.takeByte();
     return frame.written();
-}
-
-fn with_timeout(
-    comptime T: type,
-    io: Io,
-    timeout: Io.Duration,
-    comptime function: anytype,
-    args: std.meta.ArgsTuple(@TypeOf(function)),
-) !T {
-    const Outcome = union(enum) {
-        finished: anyerror!T,
-        expired: Io.Cancelable!void,
-    };
-    var outcomes: [2]Outcome = undefined;
-    var race = Io.Select(Outcome).init(io, &outcomes);
-    defer race.cancelDiscard();
-
-    try race.concurrent(.finished, function, args);
-    try race.concurrent(.expired, Io.sleep, .{ io, timeout, .awake });
-    switch (try race.await()) {
-        .finished => |result| return try result,
-        .expired => |result| {
-            try result;
-            return error.Timeout;
-        },
-    }
 }

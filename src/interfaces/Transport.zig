@@ -1,31 +1,49 @@
 const Transport = @This();
 
 const std = @import("std");
+const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
 
-const Sync = @import("Sync.zig");
-
+direction: Direction,
+id: []const u8,
 vtable: *const VTable,
 
 pub const Error = anyerror;
 
 pub const VTable = struct {
-    definition: *const fn (t: *Transport) Sync.Definition,
-    dial: *const fn (t: *Transport, allocator: std.mem.Allocator, io: Io, peer: Sync.Peer) Error!*Connection,
+    params: *const fn (t: *Transport) ?[]const u8,
+    dial: *const fn (t: *Transport, allocator: std.mem.Allocator, io: Io, peer: ?Peer) Error!*Connection,
     accept: *const fn (t: *Transport, allocator: std.mem.Allocator, io: Io) Error!*Connection,
 };
 
-pub fn definition(self: *Transport) Sync.Definition {
-    return self.vtable.definition(self);
+pub fn params(self: *Transport) ?[]const u8 {
+    return self.vtable.params(self);
 }
 
-pub fn dial(self: *Transport, allocator: std.mem.Allocator, io: Io, peer: Sync.Peer) Error!*Connection {
+pub fn dial(self: *Transport, allocator: std.mem.Allocator, io: Io, peer: ?Peer) Error!*Connection {
     return self.vtable.dial(self, allocator, io, peer);
 }
 
 pub fn accept(self: *Transport, allocator: std.mem.Allocator, io: Io) Error!*Connection {
     return self.vtable.accept(self, allocator, io);
 }
+
+pub const Direction = enum {
+    both,
+    dial,
+    listen,
+};
+
+pub const Definition = struct {
+    id: []const u8,
+    params: []const u8,
+};
+
+pub const Peer = struct {
+    public_key: Ed25519.PublicKey,
+    params: []const u8,
+    source: ?Io.net.IpAddress,
+};
 
 pub const Connection = struct {
     vtable: *const Connection.VTable,

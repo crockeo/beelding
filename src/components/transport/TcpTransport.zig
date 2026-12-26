@@ -3,7 +3,6 @@ const TcpTransport = @This();
 const std = @import("std");
 const Io = std.Io;
 
-const Sync = @import("../../interfaces/Sync.zig");
 const Transport = @import("../../interfaces/Transport.zig");
 
 const BUFFER_SIZE = 8192;
@@ -22,8 +21,10 @@ pub fn init(io: Io, address: Io.net.IpAddress) !TcpTransport {
     const port = std.fmt.bufPrint(&port_buffer, "{d}", .{server.socket.address.getPort()}) catch unreachable;
     return .{
         .interface = .{
+            .direction = .both,
+            .id = ID,
             .vtable = &.{
-                .definition = &definition,
+                .params = &params,
                 .dial = &dial,
                 .accept = &accept,
             },
@@ -38,20 +39,21 @@ pub fn deinit(self: *TcpTransport, io: Io) void {
     self.server.deinit(io);
 }
 
-fn definition(t: *Transport) Sync.Definition {
+fn params(t: *Transport) ?[]const u8 {
     const self: *TcpTransport = @fieldParentPtr("interface", t);
-    return .{ .id = ID, .params = self.port_buffer[0..self.port_width] };
+    return self.port_buffer[0..self.port_width];
 }
 
 fn dial(
     t: *Transport,
     allocator: std.mem.Allocator,
     io: Io,
-    peer: Sync.Peer,
+    peer: ?Transport.Peer,
 ) Transport.Error!*Transport.Connection {
     _ = t;
-    var address = peer.source orelse return error.UnknownAddress;
-    address.setPort(try std.fmt.parseInt(u16, peer.definition.params, 10));
+    const known = peer orelse return error.UnknownPeer;
+    var address = known.source orelse return error.UnknownAddress;
+    address.setPort(try std.fmt.parseInt(u16, known.params, 10));
 
     const connection = try allocator.create(Connection);
     errdefer allocator.destroy(connection);

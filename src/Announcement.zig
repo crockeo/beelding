@@ -5,14 +5,14 @@ const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
 const Timestamp = std.Io.Timestamp;
 
-const Sync = @import("interfaces/Sync.zig");
+const Transport = @import("interfaces/Transport.zig");
 
-const LABEL = "beelding/announce/1";
+const LABEL = "beelding/announce/2";
 const SIGNATURE_WIDTH = Ed25519.Signature.encoded_length;
 
 public_key: Ed25519.PublicKey,
 announced_at: Timestamp,
-syncs: []const Sync.Definition,
+transports: []const Transport.Definition,
 
 pub fn encode(self: Announcement, allocator: std.mem.Allocator, io: Io, key_pair: Ed25519.KeyPair) ![]const u8 {
     var writer = Io.Writer.Allocating.init(allocator);

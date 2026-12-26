@@ -9,10 +9,13 @@ const Announcement = @import("Announcement.zig");
 const Discovery = @import("interfaces/Discovery.zig");
 const Profile = @import("Profile.zig");
 const Storage = @import("interfaces/Storage.zig");
-const Sync = @import("interfaces/Sync.zig");
+const Sync = @import("Sync.zig");
+const Transport = @import("interfaces/Transport.zig");
+const with_timeout = @import("timeout.zig").with_timeout;
 
 pub const Durations = struct {
     announce_interval: Io.Duration = .fromSeconds(5),
+    dial_timeout: Io.Duration = .fromSeconds(5),
     peer_expiry: Io.Duration = .fromSeconds(30),
     retry_interval: Io.Duration = .fromSeconds(1),
     sync_interval: Io.Duration = .fromSeconds(1),
@@ -23,7 +26,8 @@ pub const Options = struct {
     profile: Profile,
     storage: *Storage,
     discoveries: []const *Discovery = &.{},
-    syncs: []const *Sync = &.{},
+    sync: Sync.Options = .{},
+    transports: []const *Transport = &.{},
 };
 
 const KnownPeer = struct {
@@ -34,8 +38,8 @@ const KnownPeer = struct {
 };
 
 const Candidate = struct {
-    peer: Sync.Peer,
-    sync: *Sync,
+    peer: Transport.Peer,
+    transport: *Transport,
 };
 
 allocator: std.mem.Allocator,
@@ -45,8 +49,9 @@ durations: Durations,
 io: Io,
 mutex: Io.Mutex,
 peers: std.AutoHashMapUnmanaged([Ed25519.PublicKey.encoded_length]u8, KnownPeer),
-syncs: []const *Sync,
+sync: Sync,
 tasks: Io.Group,
+transports: []const *Transport,
 
 pub fn init(allocator: std.mem.Allocator, io: Io, options: Options) !*Node {
     const self = try allocator.create(Node);
@@ -55,8 +60,8 @@ pub fn init(allocator: std.mem.Allocator, io: Io, options: Options) !*Node {
     const discoveries = try allocator.dupe(*Discovery, options.discoveries);
     errdefer allocator.free(discoveries);
 
-    const syncs = try allocator.dupe(*Sync, options.syncs);
-    errdefer allocator.free(syncs);
+    const transports = try allocator.dupe(*Transport, options.transports);
+    errdefer allocator.free(transports);
 
     self.* = .{
         .allocator = allocator,
@@ -70,14 +75,18 @@ pub fn init(allocator: std.mem.Allocator, io: Io, options: Options) !*Node {
         .io = io,
         .mutex = .init,
         .peers = .empty,
-        .syncs = syncs,
+        .sync = .{ .options = options.sync },
         .tasks = .init,
+        .transports = transports,
     };
     errdefer self.deinit_peers();
     errdefer self.tasks.cancel(io);
 
-    for (syncs) |sync| {
-        try self.tasks.concurrent(io, listen_loop, .{ self, sync });
+    for (transports) |transport| {
+        switch (transport.direction) {
+            .both, .listen => try self.tasks.concurrent(io, accept_loop, .{ self, transport }),
+            .dial => try self.tasks.concurrent(io, dial_loop, .{ self, transport }),
+        }
     }
     for (discoveries) |discovery| {
         try self.tasks.concurrent(io, receive_loop, .{ self, discovery });
@@ -90,7 +99,7 @@ pub fn init(allocator: std.mem.Allocator, io: Io, options: Options) !*Node {
 pub fn deinit(self: *Node) void {
     self.tasks.cancel(self.io);
     self.deinit_peers();
-    self.allocator.free(self.syncs);
+    self.allocator.free(self.transports);
     self.allocator.free(self.discoveries);
     self.allocator.destroy(self);
 }
@@ -103,16 +112,70 @@ fn deinit_peers(self: *Node) void {
     self.peers.deinit(self.allocator);
 }
 
-fn listen_loop(self: *Node, sync: *Sync) Io.Cancelable!void {
+fn accept_loop(self: *Node, transport: *Transport) Io.Cancelable!void {
+    var connections = Io.Group.init;
+    defer connections.cancel(self.io);
+
     while (true) {
-        sync.listen(self.io, self.context) catch |err| {
+        const connection = transport.accept(self.allocator, self.io) catch |err| {
             if (err == error.Canceled) {
                 return error.Canceled;
             }
-            std.log.err("Failed to listen for {s}: {}", .{ sync.definition().id, err });
+            std.log.err("Failed to accept connection over {s}: {}", .{ transport.id, err });
+            try self.io.sleep(self.durations.retry_interval, .awake);
+            continue;
         };
-        try self.io.sleep(self.durations.retry_interval, .awake);
+        connections.concurrent(self.io, serve, .{ self, transport, connection }) catch |err| {
+            std.log.err("Failed to serve connection over {s}: {}", .{ transport.id, err });
+            connection.close(self.io);
+        };
     }
+}
+
+fn serve(self: *Node, transport: *Transport, connection: *Transport.Connection) Io.Cancelable!void {
+    defer connection.close(self.io);
+    self.sync.run(self.io, self.context, connection, .accepter, null) catch |err| {
+        if (err == error.Canceled) {
+            return error.Canceled;
+        }
+        std.log.err("Failed to serve sync over {s}: {}", .{ transport.id, err });
+    };
+}
+
+fn dial_loop(self: *Node, transport: *Transport) Io.Cancelable!void {
+    var is_failing = false;
+    while (true) {
+        if (self.dial_and_sync(transport, null)) {
+            is_failing = false;
+        } else |err| {
+            if (err == error.Canceled) {
+                return error.Canceled;
+            }
+            if (!is_failing) {
+                std.log.warn("Failed to sync over {s}, will keep trying: {}", .{ transport.id, err });
+            }
+            is_failing = true;
+        }
+        try self.io.sleep(self.durations.sync_interval, .awake);
+    }
+}
+
+fn dial_and_sync(self: *Node, transport: *Transport, peer: ?Transport.Peer) !void {
+    var connection: ?*Transport.Connection = null;
+    defer if (connection) |c| c.close(self.io);
+    try with_timeout(void, self.io, self.durations.dial_timeout, dial, .{ self, transport, peer, &connection });
+
+    const expected_peer = if (peer) |p| p.public_key else null;
+    try self.sync.run(self.io, self.context, connection.?, .dialer, expected_peer);
+}
+
+fn dial(
+    self: *Node,
+    transport: *Transport,
+    peer: ?Transport.Peer,
+    connection: *?*Transport.Connection,
+) anyerror!void {
+    connection.* = try transport.dial(self.allocator, self.io, peer);
 }
 
 fn announce_loop(self: *Node, discovery: *Discovery) Io.Cancelable!void {
@@ -132,16 +195,18 @@ fn announce(self: *Node, discovery: *Discovery) !void {
     defer arena.deinit();
     const arena_allocator = arena.allocator();
 
-    const definitions = try arena_allocator.alloc(Sync.Definition, self.syncs.len);
-    for (definitions, self.syncs) |*definition, sync| {
-        definition.* = sync.definition();
+    var definitions = std.ArrayList(Transport.Definition).empty;
+    for (self.transports) |transport| {
+        if (transport.params()) |params| {
+            try definitions.append(arena_allocator, .{ .id = transport.id, .params = params });
+        }
     }
 
     const key_pair = self.context.profile.key_pair;
     const announcement = Announcement{
         .public_key = key_pair.public_key,
         .announced_at = .now(self.io, .real),
-        .syncs = definitions,
+        .transports = definitions.items,
     };
     try discovery.announce(self.io, try announcement.encode(arena_allocator, self.io, key_pair));
 }
@@ -215,8 +280,8 @@ fn is_eligible(self: *const Node, announcement: Announcement) bool {
         return false;
     }
 
-    for (self.syncs) |sync| {
-        if (find_definition(sync, announcement) != null) return true;
+    for (self.transports) |transport| {
+        if (find_definition(transport, announcement) != null) return true;
     }
     return false;
 }
@@ -269,28 +334,25 @@ fn list_candidates(
     }
 
     var candidates = std.ArrayList(Candidate).empty;
-    for (self.syncs) |sync| {
-        const definition = find_definition(sync, known.announcement) orelse continue;
+    for (self.transports) |transport| {
+        const definition = find_definition(transport, known.announcement) orelse continue;
         try candidates.append(allocator, .{
             .peer = .{
                 .public_key = known.announcement.public_key,
-                .definition = .{
-                    .id = try allocator.dupe(u8, definition.id),
-                    .params = try allocator.dupe(u8, definition.params),
-                },
+                .params = try allocator.dupe(u8, definition.params),
                 .source = known.source,
             },
-            .sync = sync,
+            .transport = transport,
         });
     }
     return candidates.items;
 }
 
 fn attempt_sync(self: *Node, candidate: Candidate, succeeded: *bool) void {
-    candidate.sync.sync(self.io, self.context, candidate.peer) catch |err| {
+    self.dial_and_sync(candidate.transport, candidate.peer) catch |err| {
         std.log.err("Failed to sync with {x} over {s}: {}", .{
             &candidate.peer.public_key.toBytes(),
-            candidate.peer.definition.id,
+            candidate.transport.id,
             err,
         });
         return;
@@ -298,10 +360,12 @@ fn attempt_sync(self: *Node, candidate: Candidate, succeeded: *bool) void {
     succeeded.* = true;
 }
 
-fn find_definition(sync: *Sync, announcement: Announcement) ?Sync.Definition {
-    const id = sync.definition().id;
-    for (announcement.syncs) |definition| {
-        if (std.mem.eql(u8, definition.id, id)) return definition;
+fn find_definition(transport: *const Transport, announcement: Announcement) ?Transport.Definition {
+    if (transport.direction != .both) {
+        return null;
+    }
+    for (announcement.transports) |definition| {
+        if (std.mem.eql(u8, definition.id, transport.id)) return definition;
     }
     return null;
 }

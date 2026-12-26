@@ -6,7 +6,6 @@ const Node = beelding.Node;
 const Profile = beelding.Profile;
 const SqliteStorage = beelding.components.storage.SqliteStorage;
 const Storage = beelding.interfaces.Storage;
-const StreamSync = beelding.components.sync.StreamSync;
 const TcpTransport = beelding.components.transport.TcpTransport;
 const UUID = beelding.UUID;
 const UdpDiscovery = beelding.components.discovery.UdpDiscovery;
@@ -54,13 +53,11 @@ pub fn main(init: std.process.Init) !void {
     var transport = try TcpTransport.init(init.io, try .parse("0.0.0.0", ports.sync_port_ingress));
     defer transport.deinit(init.io);
 
-    var sync = StreamSync.init(&transport.interface, .{});
-
     const node = try Node.init(init.gpa, init.io, .{
         .profile = profile,
         .storage = &storage.interface,
         .discoveries = &.{&discovery.interface},
-        .syncs = &.{&sync.interface},
+        .transports = &.{&transport.interface},
     });
     defer node.deinit();
 
