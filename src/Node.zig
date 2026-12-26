@@ -273,10 +273,7 @@ fn is_eligible(self: *const Node, announcement: Announcement) bool {
         return false;
     }
 
-    const trusted = for (profile.trusted_public_keys) |trusted_public_key| {
-        if (std.mem.eql(u8, &key, &trusted_public_key.toBytes())) break true;
-    } else false;
-    if (!trusted) {
+    if (!profile.trusts(announcement.public_key)) {
         return false;
     }
 

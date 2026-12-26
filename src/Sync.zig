@@ -43,16 +43,20 @@ pub const Role = enum(u8) {
 
 const Hello = struct {
     public_key: Ed25519.PublicKey,
+    storage_id: UUID,
     challenge: [32]u8,
 };
 
+const Peer = struct {
+    public_key: Ed25519.PublicKey,
+    storage_id: UUID,
+};
+
 const Position = struct {
-    storage_id: ?UUID,
     sequence: u64,
 };
 
 const Batch = struct {
-    storage_id: UUID,
     blocks: []const Storage.Block,
     sequence: u64,
     last: bool,
@@ -75,7 +79,6 @@ pub fn run(
         role,
         expected_peer,
     });
-    const storage_id = try load_storage_id(io, context);
 
     const Outcome = union(enum) {
         sent: anyerror!void,
@@ -86,7 +89,7 @@ pub fn run(
     defer halves.cancelDiscard();
 
     const session = &handshake.session;
-    try halves.concurrent(.sent, send_batches, .{ self, io, context, session, storage_id, handshake.position });
+    try halves.concurrent(.sent, send_batches, .{ self, io, context, session, handshake.position });
     try halves.concurrent(.received, receive_batches, .{ self, io, context, session });
     for (0..outcomes.len) |_| {
         switch (try halves.await()) {
@@ -100,17 +103,15 @@ fn send_batches(
     io: Io,
     context: Context,
     session: *Session,
-    storage_id: UUID,
     position: Position,
 ) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(context.allocator);
     defer arena.deinit();
 
-    const is_known = if (position.storage_id) |id| id.eql(storage_id) else false;
-    var sequence = if (is_known) position.sequence else 0;
+    var sequence = position.sequence;
     while (true) {
         _ = arena.reset(.retain_capacity);
-        const batch = try self.load_batch(arena.allocator(), io, context, storage_id, sequence);
+        const batch = try self.load_batch(arena.allocator(), io, context, sequence);
         const frame = try session.encode(arena.allocator(), io, batch);
         try with_timeout(void, io, self.options.idle_timeout, write_frame, .{ session.connection, frame });
         if (batch.last) {
@@ -125,7 +126,6 @@ fn load_batch(
     arena: std.mem.Allocator,
     io: Io,
     context: Context,
-    storage_id: UUID,
     after: u64,
 ) !Batch {
     const transaction = try context.storage.begin(io, .read);
@@ -149,7 +149,6 @@ fn load_batch(
         sequence = entry.sequence;
     }
     return .{
-        .storage_id = storage_id,
         .blocks = blocks.items,
         .sequence = sequence,
         .last = blocks.items.len < self.options.batch_blocks and blocks.items.len == entries.len,
@@ -168,7 +167,7 @@ fn receive_batches(self: *const Sync, io: Io, context: Context, session: *Sessio
             Io.Limit.unlimited,
         });
         const batch = try session.decode_leaky(Batch, arena.allocator(), frame);
-        try save_batch(arena.allocator(), io, context, session.peer_public_key, batch);
+        try save_batch(arena.allocator(), io, context, session.peer, batch);
         if (batch.last) {
             return;
         }
@@ -179,7 +178,7 @@ fn save_batch(
     arena: std.mem.Allocator,
     io: Io,
     context: Context,
-    peer_public_key: Ed25519.PublicKey,
+    peer: Peer,
     batch: Batch,
 ) !void {
     const transaction = try context.storage.begin(io, .write);
@@ -193,13 +192,9 @@ fn save_batch(
         try transaction.set(io, &.{block});
     }
 
-    const position = try load_position(arena, io, transaction, peer_public_key);
-    const is_known = if (position.storage_id) |id| id.eql(batch.storage_id) else false;
-    if (!is_known or batch.sequence > position.sequence) {
-        try save_position(arena, io, transaction, peer_public_key, .{
-            .storage_id = batch.storage_id,
-            .sequence = batch.sequence,
-        });
+    const position = try load_position(arena, io, transaction, peer);
+    if (batch.sequence > position.sequence) {
+        try save_position(arena, io, transaction, peer, .{ .sequence = batch.sequence });
     }
 
     try transaction.commit(io);
@@ -209,11 +204,11 @@ fn load_position(
     arena: std.mem.Allocator,
     io: Io,
     transaction: *Storage.Transaction,
-    peer_public_key: Ed25519.PublicKey,
+    peer: Peer,
 ) !Position {
-    const key = position_key(peer_public_key);
+    const key = position_key(peer);
     const value = try transaction.get_local(arena, io, &key) orelse {
-        return .{ .storage_id = null, .sequence = 0 };
+        return .{ .sequence = 0 };
     };
     return try std.json.parseFromSliceLeaky(Position, arena, value, .{});
 }
@@ -222,17 +217,16 @@ fn save_position(
     arena: std.mem.Allocator,
     io: Io,
     transaction: *Storage.Transaction,
-    peer_public_key: Ed25519.PublicKey,
+    peer: Peer,
     position: Position,
 ) !void {
-    const key = position_key(peer_public_key);
+    const key = position_key(peer);
     try transaction.set_local(io, &key, try std.json.Stringify.valueAlloc(arena, position, .{}));
 }
 
-fn position_key(
-    peer_public_key: Ed25519.PublicKey,
-) [POSITION_KEY_PREFIX.len + 2 * Ed25519.PublicKey.encoded_length]u8 {
-    return POSITION_KEY_PREFIX.* ++ std.fmt.bytesToHex(peer_public_key.toBytes(), .lower);
+fn position_key(peer: Peer) [POSITION_KEY_PREFIX.len + 2 * Ed25519.PublicKey.encoded_length + 1 + 36]u8 {
+    const public_key = std.fmt.bytesToHex(peer.public_key.toBytes(), .lower);
+    return POSITION_KEY_PREFIX.* ++ public_key ++ "/".* ++ peer.storage_id.as_string();
 }
 
 fn load_storage_id(io: Io, context: Context) !UUID {
@@ -266,7 +260,7 @@ const Handshake = struct {
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
-        const our_hello = try create_hello(arena, io, context.profile);
+        const our_hello = try create_hello(arena, io, context);
         try write_frame(connection, our_hello);
 
         const their_hello = try read_frame(arena, connection, .limited(MAX_HANDSHAKE_FRAME_SIZE));
@@ -280,14 +274,14 @@ const Handshake = struct {
                 .accepter => hash_hellos(their_hello, our_hello),
             },
             .key_pair = context.profile.key_pair,
-            .peer_public_key = hello.public_key,
+            .peer = .{ .public_key = hello.public_key, .storage_id = hello.storage_id },
             .role = role,
         };
 
         const our_position = blk: {
             const transaction = try context.storage.begin(io, .read);
             defer transaction.deinit(io);
-            break :blk try load_position(arena, io, transaction, hello.public_key);
+            break :blk try load_position(arena, io, transaction, session.peer);
         };
         try write_frame(connection, try session.encode(arena, io, our_position));
 
@@ -298,9 +292,10 @@ const Handshake = struct {
         };
     }
 
-    fn create_hello(arena: std.mem.Allocator, io: Io, profile: Profile) ![]const u8 {
+    fn create_hello(arena: std.mem.Allocator, io: Io, context: Context) ![]const u8 {
         var hello = Hello{
-            .public_key = profile.key_pair.public_key,
+            .public_key = context.profile.key_pair.public_key,
+            .storage_id = try load_storage_id(io, context),
             .challenge = undefined,
         };
         try io.randomSecure(&hello.challenge);
@@ -312,16 +307,14 @@ const Handshake = struct {
         public_key: Ed25519.PublicKey,
         expected_peer: ?Ed25519.PublicKey,
     ) !void {
-        const key = public_key.toBytes();
         if (expected_peer) |expected| {
-            if (!std.mem.eql(u8, &key, &expected.toBytes())) {
+            if (!std.mem.eql(u8, &public_key.toBytes(), &expected.toBytes())) {
                 return error.UnexpectedPeer;
             }
         }
-        for (profile.trusted_public_keys) |trusted_public_key| {
-            if (std.mem.eql(u8, &key, &trusted_public_key.toBytes())) return;
+        if (!profile.trusts(public_key)) {
+            return error.UntrustedPeer;
         }
-        return error.UntrustedPeer;
     }
 
     fn hash_hellos(dialer: []const u8, accepter: []const u8) [Session.Hash.digest_length]u8 {
@@ -337,7 +330,7 @@ const Session = struct {
     connection: *Transport.Connection,
     hellos: [Hash.digest_length]u8,
     key_pair: Ed25519.KeyPair,
-    peer_public_key: Ed25519.PublicKey,
+    peer: Peer,
     received: u64 = 0,
     role: Role,
     sent: u64 = 0,
@@ -365,7 +358,7 @@ const Session = struct {
 
         var signature: [Ed25519.Signature.encoded_length]u8 = undefined;
         _ = try std.fmt.hexToBytes(&signature, frame[0..SIGNATURE_WIDTH]);
-        var verifier = try Ed25519.Signature.fromBytes(signature).verifier(self.peer_public_key);
+        var verifier = try Ed25519.Signature.fromBytes(signature).verifier(self.peer.public_key);
         self.update(&verifier, self.role.other(), self.received, payload);
         try verifier.verify();
         self.received += 1;
@@ -374,7 +367,7 @@ const Session = struct {
     }
 
     fn update(self: *const Session, state: anytype, sender: Role, index: u64, payload: []const u8) void {
-        state.update("beelding/sync/1");
+        state.update("beelding/sync/2");
         state.update(&self.hellos);
         state.update(&.{@backingInt(sender)});
         state.update(&std.mem.toBytes(std.mem.nativeToBig(u64, index)));

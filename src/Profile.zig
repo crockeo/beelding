@@ -31,6 +31,17 @@ pub fn load_or_generate(
     };
 }
 
+pub fn trusts(self: Profile, public_key: Ed25519.PublicKey) bool {
+    const key = public_key.toBytes();
+    if (std.mem.eql(u8, &key, &self.key_pair.public_key.toBytes())) {
+        return true;
+    }
+    for (self.trusted_public_keys) |trusted_public_key| {
+        if (std.mem.eql(u8, &key, &trusted_public_key.toBytes())) return true;
+    }
+    return false;
+}
+
 fn load_or_create_keypair(io: Io, private_key_path: []const u8) !Ed25519.KeyPair {
     if (try load_key_pair(io, private_key_path)) |key_pair| {
         return key_pair;
