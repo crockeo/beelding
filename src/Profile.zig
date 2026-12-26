@@ -9,9 +9,17 @@ const openssh = @import("openssh.zig");
 key_pair: Ed25519.KeyPair,
 trusted_public_keys: []const Ed25519.PublicKey,
 
-/// Loads a machine's `Profile`, if it exists.
-/// The private key must be an unencrypted Ed25519 key in the OpenSSH format.
-/// Otherwise generate a fresh profile and save its private key to `private_key_path`.
+pub fn load(
+    io: Io,
+    private_key_path: []const u8,
+    trusted_public_keys: []const Ed25519.PublicKey,
+) !Profile {
+    return .{
+        .key_pair = try load_key_pair(io, private_key_path) orelse return error.MissingPrivateKey,
+        .trusted_public_keys = trusted_public_keys,
+    };
+}
+
 pub fn load_or_generate(
     io: Io,
     private_key_path: []const u8,
