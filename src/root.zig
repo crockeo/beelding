@@ -9,4 +9,5 @@ pub const interfaces = @import("interfaces/root.zig");
 test "ref all" {
     std.testing.refAllDecls(UUID);
     std.testing.refAllDecls(components.storage);
+    std.testing.refAllDecls(@import("openssh.zig"));
 }
