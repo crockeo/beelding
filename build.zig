@@ -5,7 +5,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const module = b.addModule("beelding", .{
-        .root_source_file = b.path("src/root.zig"),
+        .root_source_file = b.path("src/library/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -15,7 +15,7 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{
         .name = "beelding",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
+            .root_source_file = b.path("src/daemon/main.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
