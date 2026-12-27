@@ -2,116 +2,130 @@ const std = @import("std");
 const Io = std.Io;
 
 const beelding = @import("beelding");
-const Node = beelding.Node;
-const Profile = beelding.Profile;
-const SqliteStorage = beelding.components.storage.SqliteStorage;
-const Storage = beelding.interfaces.Storage;
-const TcpTransport = beelding.components.transport.TcpTransport;
-const UUID = beelding.UUID;
-const UdpDiscovery = beelding.components.discovery.UdpDiscovery;
 
-const Config = @import("Config.zig");
+const ShutdownSignal = @import("ShutdownSignal.zig");
 
-const GetOperation = struct { key: UUID };
-const SetOperation = struct { key: UUID, contents: []const u8 };
+const Config = struct {
+    database_path: []const u8,
+    private_key_path: []const u8,
+    trusted_public_keys: []const []const u8,
+    tcp_address: []const u8,
+    udp: struct {
+        address: []const u8,
+        targets: []const []const u8,
+    },
+    uds_path: []const u8,
 
-const Operation = union(enum) {
-    get: GetOperation,
-    set: SetOperation,
+    fn load(arena: std.mem.Allocator, io: Io, file: *Io.File) !Config {
+        var read_buf: [8192]u8 = undefined;
+        var reader = file.reader(io, &read_buf);
+        var json_reader = std.json.Reader.init(arena, &reader.interface);
+        return try std.json.parseFromTokenSourceLeaky(Config, arena, &json_reader, .{});
+    }
 };
 
 pub fn main(init: std.process.Init) !void {
-    var config =
-        if (init.environ_map.get("BEELDING_CONFIG_PATH")) |config_path|
-            try Config.load(init.gpa, init.io, config_path)
-        else
-            try Config.load_default(init.gpa, init.io, init.environ_map);
-    defer config.deinit(init.gpa);
+    const shutdown_signal = ShutdownSignal.init();
 
-    const profile = try Profile.load_or_generate(
-        init.io,
-        config.private_key_path,
-        config.trusted_public_keys,
-    );
+    const arena = init.arena.allocator();
+    const config = blk: {
+        const config_path = init.environ_map.get("BEELDING_CONFIG_PATH") orelse "beelding-daemon.json";
+        var file = try Io.Dir.cwd().openFile(init.io, config_path, .{});
+        defer file.close(init.io);
+        break :blk try Config.load(arena, init.io, &file);
+    };
 
-    const ports = config.ip_port_config;
+    const trusted_public_keys = blk: {
+        const trusted_public_keys = try arena.alloc(std.crypto.sign.Ed25519.PublicKey, config.trusted_public_keys.len);
+        for (0.., config.trusted_public_keys) |i, trusted_public_key| {
+            trusted_public_keys[i] = try parsePublicKey(trusted_public_key);
+        }
+        break :blk trusted_public_keys;
+    };
 
-    if (std.fs.path.dirname(config.database_path)) |database_directory| {
-        try Io.Dir.cwd().createDirPath(init.io, database_directory);
-    }
-    var storage = try SqliteStorage.init(init.gpa, config.database_path, &.{});
-    defer storage.deinit();
-
-    var discovery = try UdpDiscovery.init(
+    // Discovery
+    const udp_targets = blk: {
+        const udp_targets = try init.arena.allocator().alloc(Io.net.IpAddress, config.udp.targets.len);
+        for (0.., config.udp.targets) |i, target| {
+            udp_targets[i] = try parseAddress(target);
+        }
+        break :blk udp_targets;
+    };
+    var udp_discovery = try beelding.components.discovery.UdpDiscovery.init(
         init.gpa,
         init.io,
-        try .parse("0.0.0.0", ports.discovery_port_ingress),
-        &.{try .parse("255.255.255.255", ports.discovery_port_egress)},
+        try parseAddress(config.udp.address),
+        udp_targets,
     );
-    defer discovery.deinit(init.io);
+    defer udp_discovery.deinit(init.io);
 
-    var transport = try TcpTransport.init(init.io, try .parse("0.0.0.0", ports.sync_port_ingress));
-    defer transport.deinit(init.io);
+    // Storage
+    var sqlite_storage = try beelding.components.storage.SqliteStorage.init(
+        init.gpa,
+        config.database_path,
+        &.{},
+    );
+    defer sqlite_storage.deinit();
 
-    const node = try Node.init(init.gpa, init.io, .{
+    // Transport
+    var tcp_transport = try beelding.components.transport.TcpTransport.init(
+        init.io,
+        try parseAddress(config.tcp_address),
+    );
+    defer tcp_transport.deinit(init.io);
+
+    var uds_transport = try beelding.components.transport.UnixTransport.init_server(
+        init.io,
+        config.uds_path,
+    );
+    defer uds_transport.deinit(init.io);
+
+    // ...putting it all together
+    const profile = try beelding.Profile.load(init.io, config.private_key_path, trusted_public_keys);
+    const node = try beelding.Node.init(init.gpa, init.io, .{
+        .discoveries = &.{&udp_discovery.interface},
         .profile = profile,
-        .storage = &storage.interface,
-        .discoveries = &.{&discovery.interface},
-        .transports = &.{&transport.interface},
+        .storage = &sqlite_storage.interface,
+        .transports = &.{ &tcp_transport.interface, &uds_transport.interface },
     });
     defer node.deinit();
 
-    var stdin = Io.File.stdin();
-    defer stdin.close(init.io);
+    try shutdown_signal.wait();
+}
 
-    var read_buf: [8192]u8 = undefined;
-    var reader = stdin.reader(init.io, &read_buf);
-
-    while (true) {
-        const line = try reader.interface.takeSentinel('\n');
-
-        var arena = std.heap.ArenaAllocator.init(init.gpa);
-        defer arena.deinit();
-
-        const operation = std.json.parseFromSliceLeaky(Operation, arena.allocator(), line, .{}) catch |err| {
-            std.log.err("Failed to parse jsonl: {}", .{err});
-            continue;
-        };
-        switch (operation) {
-            .get => |op| try get(arena.allocator(), init.io, &storage.interface, op),
-            .set => |op| try set(init.io, &storage.interface, op),
-        }
+fn parseAddress(str: []const u8) !Io.net.IpAddress {
+    const host, const port_str = std.mem.cutScalarLast(u8, str, ':') orelse return error.InvalidIpAddress;
+    const port = std.fmt.parseInt(u16, port_str, 10) catch return error.InvalidIpAddress;
+    if (std.mem.startsWith(u8, host, "[") and std.mem.endsWith(u8, host, "]")) {
+        return .{ .ip6 = try .parse(host[1 .. host.len - 1], port) };
     }
+    return .{ .ip4 = try .parse(host, port) };
 }
 
-fn get(arena: std.mem.Allocator, io: Io, storage: *Storage, operation: GetOperation) !void {
-    const transaction = try storage.begin(io, .read);
-    defer transaction.deinit(io);
+fn parsePublicKey(openssh_public_key: []const u8) !std.crypto.sign.Ed25519.PublicKey {
+    // NOTE: there may be more pieces to the SSH key,
+    // but anything after these first two pieces are not load-bearing,
+    // and can be safely ignored.
+    var iter = std.mem.splitScalar(u8, openssh_public_key, ' ');
+    const algorithm = iter.next() orelse return error.InvalidPublicKey;
+    const payload_b64 = iter.next() orelse return error.InvalidPublicKey;
 
-    const entries = try transaction.get(arena, io, &.{operation.key});
-    const contents = if (entries.len > 0) entries[0].block.contents else null;
-    if (contents) |c| {
-        std.log.info("{s} = {s}", .{ operation.key.as_string(), c });
-    } else {
-        std.log.info("{s} not found", .{operation.key.as_string()});
-    }
-}
+    if (!std.mem.eql(u8, algorithm, "ssh-ed25519")) return error.InvalidPublicKey;
 
-fn set(io: Io, storage: *Storage, operation: SetOperation) !void {
-    const transaction = try storage.begin(io, .write);
-    defer transaction.deinit(io);
+    if (payload_b64.len != 68) return error.InvalidPublicKey;
+    var payload: [51]u8 = undefined;
+    try std.base64.standard_no_pad.Decoder.decode(&payload, payload_b64);
 
-    try transaction.set(io, &.{.{
-        .id = operation.key,
-        .modified_at = .now(io, .real),
-        .kind = "beelding:cli",
-        .version = 1,
-        .contents = operation.contents,
-    }});
-    try transaction.commit(io);
-    std.log.info("{s} saved", .{operation.key.as_string()});
-}
+    var reader = Io.Reader.fixed(&payload);
 
-test "ref all" {
-    std.testing.refAllDecls(@import("path.zig"));
+    const first_header = std.mem.readInt(u32, try reader.takeArray(4), .big);
+    if (first_header != 11) return error.InvalidPublicKey;
+
+    const payload_algorithm = try reader.takeArray("ssh-ed25519".len);
+    if (!std.mem.eql(u8, payload_algorithm, "ssh-ed25519")) return error.InvalidPublicKey;
+
+    const second_header = std.mem.readInt(u32, try reader.takeArray(4), .big);
+    if (second_header != 32) return error.InvalidPublicKey;
+
+    return try .fromBytes((try reader.takeArray(32)).*);
 }

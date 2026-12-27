@@ -15,7 +15,7 @@ port_width: usize,
 server: Io.net.Server,
 
 pub fn init(io: Io, address: Io.net.IpAddress) !TcpTransport {
-    const server = try address.listen(io, .{ .mode = .stream, .protocol = .tcp });
+    const server = try address.listen(io, .{ .mode = .stream, .protocol = .tcp, .reuse_address = true });
 
     var port_buffer: [MAX_PORT_WIDTH]u8 = undefined;
     const port = std.fmt.bufPrint(&port_buffer, "{d}", .{server.socket.address.getPort()}) catch unreachable;
