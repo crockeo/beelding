@@ -5,6 +5,8 @@ const beelding = @import("beelding");
 
 const ShutdownSignal = @import("ShutdownSignal.zig");
 
+pub const std_options_debug_io = @import("debug_io.zig").debug_io;
+
 const Config = struct {
     database_path: []const u8,
     private_key_path: []const u8,
