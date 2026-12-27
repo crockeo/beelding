@@ -1,6 +1,7 @@
-/beelding.zon
 /.direnv/
 /.node-id
-/notes/
 /.zig-cache/
+/beelding.zon
+/notes/
+/result
 /zig-out/

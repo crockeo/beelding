@@ -32,5 +32,9 @@
               zls.packages.${system}.zls
             ];
           };
+
+          packages.default = import ./nix/beelding.nix {
+            inherit pkgs zig;
+          };
         });
 }
