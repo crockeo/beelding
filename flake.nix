@@ -16,7 +16,20 @@
   };
 
   outputs = { self, flake-utils, nixpkgs, zig-flake, zls }:
-    flake-utils.lib.eachDefaultSystem (system:
+    {
+      overlays.default = import ./nix/overlay.nix { inherit zig-flake; };
+
+      darwinModules.default = {
+        imports = [ ./nix/darwin.nix ];
+        nixpkgs.overlays = [ self.overlays.default ];
+      };
+
+      nixosModules.default = {
+        imports = [ ./nix/nixos.nix ];
+        nixpkgs.overlays = [ self.overlays.default ];
+      };
+    }
+    // flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         zig = zig-flake.packages.${system}.zig_0_17_1;
