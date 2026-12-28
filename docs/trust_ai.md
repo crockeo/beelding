@@ -1,7 +1,7 @@
 # Comments on trust.md
 
-AI-written comments on [trust.md](./trust.md), as of 2026-12-27.
-Line numbers refer to that version.
+AI-written comments on [trust.md](./trust.md), as of 2026-12-28.
+Line numbers refer to the version in commit 2897196. trust.md has been partly rewritten since.
 
 ## Summary
 
@@ -38,6 +38,96 @@ The device list should contain both public halves.
 Space keys control who can read. Signed lists control who is allowed.
 A space key can't prove permission: every member holds the same one, and a removed member still has the old one.
 
+## Serverless version
+
+Status: raised by the author on 2026-12-28. trust.md no longer has a trust server section, so this is treated as the base.
+Where it conflicts with later sections, this one is the newer proposal.
+
+### The user key
+
+The author proposed this on 2026-12-28, replacing an earlier idea of computing the key from a phrase:
+
+- The user key is random, and stored encrypted with a passphrase.
+- Changing the passphrase re-encrypts the same key, so the user's identity stays the same.
+
+The passphrase alone is useless without a locked copy of the key.
+But changing it only protects copies that get replaced. An old copy still opens with the old passphrase, forever.
+Anyone holding a copy can also test guesses offline, with no limit on attempts.
+
+Decided by the author on 2026-12-28: no device has a privileged position.
+That rules out keeping locked copies only on chosen "key holder" devices, so every device stores one.
+
+The passphrase is then all that protects the user key on a stolen device:
+
+- People may choose their own (decided 2026-12-28). Offer a generated one too: six random words from a 7,776-word list give about 77 bits.
+- Stretch it with a slow function such as Argon2id.
+- Say clearly that a weak one means a stolen device can become a stolen identity.
+
+After a passphrase change, the new locked copy syncs to every device, signed by the user key and numbered so an old copy can't replace it.
+If two devices change it at once, any fixed rule for picking one works, because both unlock the same key.
+
+### Adding a device
+
+1. The new device creates its own device key and shows the public half as a QR or short code.
+2. Any existing device scans it, and the user enters the passphrase there.
+3. That device signs a certificate: "this device key belongs to this user." It then forgets the unlocked key.
+4. The new device stores the certificate, the user's public key and a locked copy of the user key.
+5. It shows the certificate whenever it connects, and can now add other devices itself.
+
+Certificates replace the versioned device list. Each stands alone, so adding two devices at once can't conflict.
+
+The device key is never copied. Only the locked user key is, and it's the same on every device.
+
+The new device must also check that it's joining the right user, or someone else on the network could adopt it.
+Both screens can show a short code computed from both public keys, for the user to compare.
+
+### Adding a device ahead of time with Nix
+
+The same steps work without the new device being present:
+
+1. Generate its device key, and store the private half with sops.
+2. On any existing device, run a command that takes the public half and the passphrase, and prints a certificate.
+3. Put the certificate and the user's public key in the Nix config. Both are public.
+
+The locked user key should stay out of the Nix store, which every local user can read, and out of public repos.
+The device can receive it from a peer on first sync, or through sops.
+
+With sops, one shared secret works for every machine, and also serves as the offline backup if its age key is backed up elsewhere.
+Treat that copy as a starting value only: a newer locked copy in the database wins, so a rebuild can't undo a passphrase change.
+Git history keeps old versions, which still open with the age key plus the old passphrase.
+
+With this, `trusted_public_keys` can become one user public key, so adding a device no longer means editing every machine.
+Revocations are saved in the database and always beat a certificate in the config, so a rebuild can't bring back a removed device.
+
+### Removing a device
+
+Any remaining device, given the passphrase, signs a permanent revocation, which peers pass along and never delete.
+A peer that hasn't heard about it will still accept the removed device.
+Expiring certificates would limit that, but means renewing every device from time to time.
+
+The lost device still has its locked copy, and changing the passphrase doesn't affect that copy.
+The old passphrase must therefore stay secret even after it's changed.
+If both the device and its passphrase are stolen, the user has to move to a new user key.
+
+Any one surviving device, plus the passphrase, is enough to rebuild the set of devices.
+An offline backup of the locked copy covers losing all of them, though it restores the identity and not the data.
+
+### Sharing with another user
+
+Both people exchange user public keys directly, for example by scanning each other's QR codes.
+Member lists become signed "add" and "remove" records that sync between the space's members.
+The space owner's **user key** signs them (trust.md, 2026-12-28), not a device key as later sections say.
+A stolen device then can't add members without the passphrase, and revoking a device never casts doubt on past records.
+Each record names the space's ID, the member's public user key, and whether they may read or write.
+There needs to be a rule for an add and a remove made at the same time. Letting the remove win is safest.
+
+### What a server still helps with
+
+- **Being online:** two devices can only sync while both are on. An always-on machine fixes this, and is just another device with a certificate.
+- **Being found:** LAN broadcast, listed addresses and Tailscale work today. Other networks need a lookup or relay service, which doesn't need to be trusted.
+
+If the unlocked user key leaks, the identity is lost, and every contact has to verify a new key.
+
 ## Trust server
 
 ### User-to-user trust (lines 62-63)
@@ -64,8 +154,28 @@ The generated secret is essential. With only a password, a rogue server could gu
 
 ### Server federation (lines 46-50)
 
-I'd leave this out for now. It's the largest piece of work in the doc, and none of the three scenarios needs it.
-An address like `user@server` says where to find someone without servers trusting each other.
+Requirement from the author (2026-12-28): users on different servers must be able to share.
+The example is sharing todos with a brother who runs his own server.
+
+I'd support that from the first trust server, but by having devices contact both servers, not by having servers trust each other:
+
+1. You send your brother an invite containing your user key, your server's address and the space's ID.
+2. He accepts, and his reply gives you his user key and his server's address. You verify each other's keys.
+3. Your device adds his user key to the space's member list, which lives on your server because you own the space.
+4. Your devices fetch his device list from his server. His devices fetch the member list from yours.
+
+Each server answers requests signed by a user key it has been told about, even if that user has no account there.
+Everything fetched is signed by a user, so neither server has to be trusted.
+
+This avoids lines 46-50: servers trusting each other, sharing user directories and routing between servers.
+The costs are:
+
+- Your brother's devices depend on your server being up for updates to your space, unless they can reach your devices directly.
+- Each server sees the other user's IP addresses and when they connect.
+- Changing servers needs a signed "I've moved" record, or contacts lose track of you.
+
+Servers could later forward messages for their users, which would hide IP addresses and need fewer connections.
+That can be added without changing who trusts whom.
 
 If every statement is signed by a user, the server's own key also matters much less.
 It only needs to show that you reached the right server, which TLS can do.
@@ -128,6 +238,11 @@ There are two kinds of encryption here, and the doc needs both:
 - **Connection encryption** hides traffic from the network. The budgeting app needs this first.
 - **Space encryption** hides data from the machines that store or forward it. A third-party server needs this.
 
+Space encryption can wait until a server stores blocks.
+Until then, blocks only go to devices that are allowed to read them, so checking the member list before sending is enough.
+Waiting also postpones locked space keys, replacing keys after a removal, and comparing encrypted contents.
+The cost is a second block format change later.
+
 ### NOTE: two nodes on one machine? (line 89)
 
 Yes, that's reasonable. Tie the key to the node rather than the machine.
@@ -151,20 +266,37 @@ That's the job of the member list. If you want read-only members, it needs roles
 
 ### How sharing works
 
-1. You and your roommate exchange public user keys, and verify them in person or with a short code.
-2. Your device adds your roommate to the space's member list and signs the new version.
-3. It fetches your roommate's device list and checks that their user key signed it.
-4. It locks a copy of the space key for each device on that list.
-5. The server delivers the member list, your device list and the locked keys.
+Rewritten 2026-12-28 for the serverless version. User A owns space S and shares it with user B.
 
-Your roommate's device then follows the signatures:
+**Setup.** A's device creates S: a random space key, and an ID containing A's public user key, so anyone can tell who owns it.
 
-> member list → your laptop → your device list → your user key → the key they verified
+**Sharing.**
 
-It must also know that you own the space.
-Building the owner's public user key into the space's ID would do that.
+1. A and B exchange public user keys in person, or compare a short code.
+2. A enters their passphrase. A's user key signs a member record: space S, B's public user key, read and write, version 1.
+3. The record syncs to A's other devices.
 
-Each block gets a similar check: its author must be on the device list of someone on the member list.
+**Handing over the key.** When one of B's devices connects to one of A's:
+
+1. Each proves it holds its device key, and shows its certificate.
+2. A's device checks that B's user key signed the certificate, that it isn't revoked, and that a member record names B's user key.
+3. A's device encrypts the space key to B's device, and sends it with the member records and S's blocks.
+4. B's device checks that the member record is signed by the owner named in S's ID. B accepts the space.
+
+B's device can then do the same for B's other devices, and for any other member's.
+
+**Writing.** B's device encrypts a block with the space key and signs it with its device key. A receiver checks:
+
+> block -> B's device key -> B's certificate -> B's user key -> member record -> A's user key -> S's ID
+
+Certificates and member records travel with the blocks, so a receiver can check blocks from devices it has never met.
+
+**Removing B.** A's user key signs a newer record removing B, and A's device creates a new space key for the remaining members.
+Devices stop sending S to B and reject B's new blocks. B keeps whatever they already had.
+
+Encrypting the space key to a device needs an encryption key pair (X25519) next to its Ed25519 signing pair.
+The certificate must cover both public halves.
+Before space encryption exists, the key steps drop out and the rest works unchanged.
 
 ## What's missing
 
@@ -180,17 +312,18 @@ Each block gets a similar check: its author must be on the device list of someon
 - **Block identity** should become `(space, id)`. Otherwise a member of a shared space could overwrite one of your private blocks by reusing its ID.
 - **Sync positions** should be kept per peer and space. Otherwise someone who joins a space later would never receive its older blocks. See `position_key` in `src/library/Sync.zig`.
 - **Conflict resolution** can't compare plain contents, because a server can't see them. `Block.supersedes` in `src/library/interfaces/Storage.zig` would compare the encrypted form instead.
+- **Future timestamps** become an attack once other people can write. `Block.supersedes` picks the latest `modified_at`, so a member could date an edit far ahead and block later edits to it. Nodes need a limit on how far ahead they accept.
+- **Local queries** need readable contents, because index functions take a `Block`. Once blocks are encrypted, a node has to keep both the signed encrypted form for forwarding and a readable form for apps.
 - **Signed blocks** must be stored and forwarded exactly as received, or their signatures stop matching.
 
 ## Suggested order
 
 1. Spaces and per-app access, set in config
 2. Connection encryption
-3. User keys and signed device lists, managed by hand or with Nix
-4. Member lists, plus signed and encrypted blocks
-5. Trust server and login
-6. Data sync through the server
-7. Server federation, if it's ever needed
+3. User keys, device certificates and revocations, without a server
+4. Member records and signed blocks, shared directly between users
+5. Finding and reaching devices on other networks
+6. Space encryption, then optional servers that store and forward data
 
 Spaces come first because they change the block format and database key.
 That's much easier before the budgeting app holds real data.
@@ -200,5 +333,4 @@ That's much easier before the budgeting app holds real data.
 1. Is the guarantee in the summary the one you want?
 2. Do you need read-only members?
 3. Is losing the data acceptable if you lose your secret, recovery code and all your devices?
-4. Who may change a member list? Any of the owner's devices is convenient, but a stolen laptop could then share your spaces until you revoke it.
-5. How should nodes treat old-looking edits from a removed member? They could be genuine edits that arrived late, or backdated ones. I don't have a good answer yet.
+4. How should nodes treat old-looking edits from a removed member? They could be genuine edits that arrived late, or backdated ones. I don't have a good answer yet.

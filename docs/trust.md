@@ -31,43 +31,44 @@ I want `beelding` to support a couple of other scenarios:
 
 ## Approach
 
-### Trust Server
+### Keys
 
-`beelding` has special "trust server" deployment.
-Not actually a data deployment, but just a server
-that allows one to coordinate trust between users.
+In general when referring to keys below,
+I am referring to specific crypto algorithms:
 
-> NOTE: Should this be trust + sync? We'll see!
+- Signing keys are [ML-DSA-65](https://en.wikipedia.org/wiki/ML-DSA).
 
-Each server has a valid keyset at a given point in time.
-These keys are used to sign things that the server says/does
-so that it's confirmed to be the server you trust.
+#### User Key
 
-Each server can trust a set of other server keys at a given time.
-Servers can then sync with each other to chatter about
-which users are available on which servers,
-what their home server is,
-and how to traverse the network to get to a server which manages a user.
+- [ML-DSA](https://en.wikipedia.org/wiki/ML-DSA) key.
+- Stored on each device by:
+  - Mapping passphrase -> key with [argon2id](https://en.wikipedia.org/wiki/Argon2).
+  - Encrypting with [XChaCha-Poly1305](https://en.wikipedia.org/wiki/ChaCha20-Poly1305).
 
-> NOTE: This feels like a sort of "fractal" deployment of `beelding` itself.
-> Each of these servers will just be sending data back and forth
-> using a scheme not unlike how `beelding already works.`
-> Is there something there?
+The `User Key` corresponds to a user identity.
+It is a public/private key pair, 
 
-Servers are chiefly responsible for distributing trust information:
+#### Archive
 
-- Which users trust which other users.
-- Which devices a user trusts.
+There will be a taxonomy of keys, each of which have different functions:
 
-User-to-user = some sort of process where two people can say "I want to trust this other user,"
-and if they both agree, then the remote server signs that fact and presents it to both parties.
+- **User key** -- A randomly generated key pair which corresponds to a user identity.
+  This is stored on each user's devices in an encrypted format,
+  behind a passphrase that a user selects.
+  The user key is used to:
+  - Certify that a device belongs to a user, in combination with that device's key.
+  - Certify that a user is allowed to read or write to a space, in combination with that space's key.
 
-User-to-device = user can pass in a key that demonstrates that they are the user they say they are,
-and then the server can give them the public keys of each of their devices which trust each other.
+- **Device key** -- A randomly generated key pair which corresponds to a device's identity.
+  The device stores the public/private key pair,
+  as well as a certificate of the public key, signed by the user's private key.
+  Device keys are used to sign `Block`s as they are written,
+  to validate that the data comes from a trusted source.
 
-User-to-user-to-device = combination of these two, where you should also be able to see the device list
-for other users you trust.
-You can select a subset
+- **Space key** -- A randomly generated key pair which corresponds to and encrypts a "`Space`."
+  A `Space` is a logical grouping of one or more `Block`s.
+  A space key encrypts each `Block` within the space,
+  such that only people who have access to a `Space` key are able to read it.
 
 ### User
 
