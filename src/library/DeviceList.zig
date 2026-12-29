@@ -6,13 +6,13 @@ const keys = @import("keys.zig");
 
 const CONTEXT = "beelding/device-list/v1";
 
-signer: keys.User.PublicKey,
+signer: keys.UserDecrypted.PublicKey,
 version: u64,
-devices: []const keys.Device.PublicKey,
-signature: keys.User.Signature,
+list: []const keys.Device.PublicKey,
+signature: keys.UserDecrypted.Signature,
 
 pub fn sign(
-    user: keys.User.KeyPair,
+    user: keys.UserDecrypted.KeyPair,
     version: u64,
     devices: []const keys.Device.PublicKey,
 ) DeviceList {
@@ -28,14 +28,14 @@ pub fn sign(
     return .{
         .signer = user.public_key,
         .version = version,
-        .devices = devices,
+        .list = devices,
         .signature = signer.finalize(),
     };
 }
 
 pub fn verify(
     self: *const DeviceList,
-    trusted_users: []const keys.User.PublicKey,
+    trusted_users: []const keys.UserDecrypted.PublicKey,
 ) error{ SignatureVerificationFailed, UntrustedUser }!void {
     blk: {
         for (trusted_users) |trusted_user| {
@@ -51,7 +51,7 @@ pub fn verify(
         std.mem.writeInt(u64, &version_bytes, self.version, .big);
         verifier.update(&version_bytes);
     }
-    for (self.devices) |device| {
+    for (self.list) |device| {
         verifier.update(&device.toBytes());
     }
     try verifier.verify();
@@ -59,8 +59,8 @@ pub fn verify(
 
 test "DeviceList -- sign and verify" {
     const io = std.testing.io;
-    const cerek = keys.User.KeyPair.generate(io);
-    const veronica = keys.User.KeyPair.generate(io);
+    const cerek = keys.UserDecrypted.KeyPair.generate(io);
+    const veronica = keys.UserDecrypted.KeyPair.generate(io);
     const laptop = keys.Device.KeyPair.generate(io);
 
     const valid = sign(cerek, 1, &.{laptop.public_key});
@@ -76,6 +76,6 @@ test "DeviceList -- sign and verify" {
     try std.testing.expectError(error.SignatureVerificationFailed, changed_version.verify(&.{cerek.public_key}));
 
     var changed_devices = valid;
-    changed_devices.devices = &.{};
+    changed_devices.list = &.{};
     try std.testing.expectError(error.SignatureVerificationFailed, changed_devices.verify(&.{cerek.public_key}));
 }
