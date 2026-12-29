@@ -1,5 +1,39 @@
 # TODO.md
 
+## Migrate to New Trust Model
+
+I've been working on a new trust model ([trust.md](./docs/trust.md)).
+
+- Implement test framework
+  - Create an end-to-end test framework that shows we can('t) sync as expected.
+  - `Node`s under correct configuration (who trust each other) can sync:
+    - User to same user
+    - User to other user
+  - `Node`s under incorrect configuration cannot sync.
+
+- Integrate `DeviceList`
+  - Replace `Profile.trusted_public_keys` with `DeviceList`.
+  - Do `DeviceList` ser/de, so that it can be shared across the wire.
+    - NOTE: Should a `DeviceList` just be a special kind of `Block`?
+
+- Use new trust profile for handshake:
+  - Implement encryption over the wire (ML-KEM + X25519 symmetric key exchange).
+  - Ser/de over the wire through encryption.
+
+- Add `Space` concept
+  - Add a `Space` `MemberList`, or something (replacing `Share` concept; `Share` not good).
+    Works similar to `DeviceList`, but signs which users can access a given `Space`.
+  - Attach a `space_id` to each `Block`.
+
+- Encryption at rest
+  - Add `Space` key and encrypt/decrypt spaces.
+    - NOTE: Need to implement indexes and supersedes based with encrypted content?
+  - Add passphrase + encrypt/decrypt with Argon2id / XChaCha-Poly1305.
+
+I feel like I know the mechanical steps here,
+but I need to build a better intuitive understanding of this.
+I guess I'll build it more when I work through it.
+
 ## Subscription API for `Storage`
 
 Extend the `Storage` API to support subscriptions.
