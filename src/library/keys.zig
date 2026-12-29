@@ -10,6 +10,7 @@ pub const User = std.crypto.sign.mldsa.MLDSA65;
 pub const EncryptedUser = extern struct {
     const CONTEXT = "beelding/encrypted-user/v1";
 
+    public_key: [User.PublicKey.encoded_length]u8,
     salt: [16]u8,
     nonce: [Passphrase.nonce_length]u8,
     tag: [Passphrase.tag_length]u8,
@@ -22,6 +23,7 @@ pub const EncryptedUser = extern struct {
         passphrase: []const u8,
     ) !EncryptedUser {
         var self: EncryptedUser = undefined;
+        self.public_key = user.public_key.toBytes();
         io.random(&self.salt);
         io.random(&self.nonce);
 
@@ -31,7 +33,7 @@ pub const EncryptedUser = extern struct {
         var plaintext = user.secret_key.toBytes();
         defer std.crypto.secureZero(u8, &plaintext);
 
-        Passphrase.encrypt(&self.ciphertext, &self.tag, &plaintext, CONTEXT, self.nonce, key);
+        Passphrase.encrypt(&self.ciphertext, &self.tag, &plaintext, CONTEXT ++ self.public_key, self.nonce, key);
         return self;
     }
 
@@ -47,8 +49,12 @@ pub const EncryptedUser = extern struct {
         var plaintext: [User.SecretKey.encoded_length]u8 = undefined;
         defer std.crypto.secureZero(u8, &plaintext);
 
-        try Passphrase.decrypt(&plaintext, &self.ciphertext, self.tag, CONTEXT, self.nonce, key);
+        try Passphrase.decrypt(&plaintext, &self.ciphertext, self.tag, CONTEXT ++ self.public_key, self.nonce, key);
         return try User.KeyPair.fromSecretKey(try User.SecretKey.fromBytes(plaintext));
+    }
+
+    pub fn publicKey(self: *const EncryptedUser) User.PublicKey {
+        return User.PublicKey.fromBytes(self.public_key);
     }
 
     fn derive_key(
