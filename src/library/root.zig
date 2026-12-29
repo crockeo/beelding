@@ -8,7 +8,8 @@ pub const components = @import("components/root.zig");
 pub const interfaces = @import("interfaces/root.zig");
 
 test "ref all" {
+    std.testing.refAllDecls(@import("DeviceList.zig"));
+    std.testing.refAllDecls(@import("openssh.zig"));
     std.testing.refAllDecls(UUID);
     std.testing.refAllDecls(components.storage);
-    std.testing.refAllDecls(@import("openssh.zig"));
 }
