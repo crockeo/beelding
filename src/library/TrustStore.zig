@@ -65,3 +65,10 @@ pub fn addDevice(
     self.devices = .sign(user_decrypted, old_devices.version + 1, new_devices);
     allocator.free(old_devices.list);
 }
+
+pub fn trustsDevice(self: *const TrustStore, device: keys.Device.PublicKey) bool {
+    for (self.devices.list) |existing_device| {
+        if (std.mem.eql(u8, &existing_device.toBytes(), &device.toBytes())) return true;
+    }
+    return false;
+}
