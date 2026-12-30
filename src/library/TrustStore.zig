@@ -3,72 +3,186 @@ const TrustStore = @This();
 const std = @import("std");
 const Io = std.Io;
 
-const DeviceList = @import("DeviceList.zig");
 const keys = @import("keys.zig");
+const UserSignedList = @import("user_signed_list.zig").UserSignedList;
 
+pub const TrustedDevices = UserSignedList(keys.Device.PublicKey, "trusted-devices");
+pub const TrustedUsers = UserSignedList(keys.User.PublicKey, "trusted-users");
+
+our_devices: TrustedDevices,
+peer_devices_list: []TrustedDevices,
+trusted_peer: TrustedUsers,
 user_encrypted: keys.UserEncrypted,
-devices: DeviceList,
+user_public_key: keys.User.PublicKey,
 
-/// Creates a TrustStore for the first time.
-/// Use this method when a user indicates
-/// that they have never used a `beelding` app before,
-/// and needs to create a totally new identity.
 pub fn create(
     allocator: std.mem.Allocator,
     io: Io,
     passphrase: []const u8,
     device_key: keys.Device.PublicKey,
 ) !TrustStore {
-    var user_decrypted = keys.UserDecrypted.KeyPair.generate(io);
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&user_decrypted));
+    var user = keys.User.KeyPair.generate(io);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
 
-    const user_encrypted = try keys.UserEncrypted.encrypt(allocator, io, user_decrypted, passphrase);
+    const user_encrypted = try keys.UserEncrypted.encrypt(allocator, io, user, passphrase);
 
-    const devices: DeviceList = blk: {
-        const list = try allocator.alloc(keys.Device.PublicKey, 1);
-        list[0] = device_key;
-        break :blk .sign(user_decrypted, 0, list);
-    };
+    var our_devices = TrustedDevices.empty(&user);
+    try our_devices.append(allocator, &user, device_key);
 
     return .{
+        .our_devices = our_devices,
+        .peer_devices_list = &.{},
+        .trusted_peers = .empty(user),
         .user_encrypted = user_encrypted,
-        .devices = devices,
+        .user_public_key = user.public_key,
     };
 }
 
-pub fn deinit(self: *TrustStore, allocator: std.mem.Allocator) void {
-    allocator.free(self.devices.list);
+pub fn deinit(
+    self: *TrustStore,
+    allocator: std.mem.Allocator,
+) void {
+    self.our_devices.deinit(allocator);
+    for (self.peer_devices_list) |trusted_devices| {
+        trusted_devices.deinit(allocator);
+    }
+    allocator.free(self.trusted_devices);
+    self.trusted_peer.deinit(allocator);
 }
 
-pub fn addDevice(
+pub fn addOurDevice(
     self: *TrustStore,
     allocator: std.mem.Allocator,
     io: Io,
     passphrase: []const u8,
-    device: keys.Device.PublicKey,
+    new_trusted_device: keys.Device.PublicKey,
 ) !void {
-    var user_decrypted = try self.user_encrypted.decrypt(allocator, io, passphrase);
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&user_decrypted));
+    var user = try self.user_encrypted.decrypt(allocator, io, passphrase);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
+    try self.our_devices.append(allocator, &user, new_trusted_device);
+}
 
-    try self.devices.verify(&.{user_decrypted.public_key});
+pub fn removeOurDevice(
+    self: *TrustStore,
+    allocator: std.mem.Allocator,
+    io: Io,
+    passphrase: []const u8,
+    revoked_device: keys.Device.PublicKey,
+) !void {
+    var user = try self.user_encrypted.decrypt(allocator, io, passphrase);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
+    try self.our_devices.remove(allocator, &user, revoked_device);
+}
 
-    for (self.devices.list) |existing_device| {
-        if (std.mem.eql(u8, &existing_device.toBytes(), &device.toBytes())) return;
+pub fn addTrustedPeer(
+    self: *TrustStore,
+    allocator: std.mem.Allocator,
+    io: Io,
+    passphrase: []const u8,
+    new_trusted_user: keys.User.PublicKey,
+) !void {
+    var user = try self.user_encrypted.decrypt(allocator, io, passphrase);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
+    try self.trusted_peer.append(allocator, &user, new_trusted_user);
+}
+
+pub fn removeTrustedPeer(
+    self: *TrustStore,
+    allocator: std.mem.Allocator,
+    io: Io,
+    passphrase: []const u8,
+    revoked_user: keys.User.PublicKey,
+) !void {
+    var user = try self.user_encrypted.decrypt(allocator, io, passphrase);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
+
+    const revoked_bytes = revoked_user.toBytes();
+    var remaining: usize = 0;
+    for (self.peer_devices_list) |devices| {
+        if (!std.mem.eql(u8, &devices.signer.toBytes(), &revoked_bytes)) {
+            remaining += 1;
+        }
     }
-    const new_devices = try allocator.alloc(keys.Device.PublicKey, self.devices.list.len + 1);
-    errdefer allocator.free(new_devices);
 
-    @memcpy(new_devices[0..self.devices.list.len], self.devices.list);
-    new_devices[new_devices.len - 1] = device;
+    const new_trusted_devices = try allocator.alloc(TrustedDevices, remaining);
+    errdefer allocator.free(new_trusted_devices);
 
-    const old_devices = self.devices;
-    self.devices = .sign(user_decrypted, old_devices.version + 1, new_devices);
-    allocator.free(old_devices.list);
+    try self.trusted_peer.remove(allocator, &user, revoked_user);
+
+    var i: usize = 0;
+    for (self.peer_devices_list) |devices| {
+        if (std.mem.eql(u8, &devices.signer.toBytes(), &revoked_bytes)) {
+            devices.deinit(allocator);
+        } else {
+            new_trusted_devices[i] = devices;
+            i += 1;
+        }
+    }
+    allocator.free(self.peer_devices_list);
+    self.peer_devices_list = new_trusted_devices;
+}
+
+pub fn updateTrustedDevices(
+    self: *TrustStore,
+    allocator: std.mem.Allocator,
+    new_trusted_devices: TrustedDevices,
+) !void {
+    const signer_bytes = new_trusted_devices.signer.toBytes();
+    const is_ours = std.mem.eql(u8, &signer_bytes, &self.user_public_key.toBytes());
+
+    if (is_ours) {
+        try new_trusted_devices.verify(&.{self.user_public_key});
+    } else {
+        try new_trusted_devices.verify(self.trusted_peer.list);
+    }
+
+    const existing: ?*TrustedDevices = blk: {
+        if (is_ours) break :blk &self.our_devices;
+        for (self.peer_devices_list) |*devices| {
+            if (std.mem.eql(u8, &devices.signer.toBytes(), &signer_bytes)) break :blk devices;
+        }
+        break :blk null;
+    };
+    if (existing) |devices| {
+        if (new_trusted_devices.version <= devices.version) return;
+    }
+
+    var owned_devices = new_trusted_devices;
+    owned_devices.list = try allocator.dupe(keys.Device.PublicKey, new_trusted_devices.list);
+    errdefer allocator.free(owned_devices.list);
+
+    if (existing) |devices| {
+        devices.deinit(allocator);
+        devices.* = owned_devices;
+        return;
+    }
+
+    const new_peer_devices_list = try allocator.alloc(TrustedDevices, self.peer_devices_list.len + 1);
+    @memcpy(new_peer_devices_list[0..self.peer_devices_list.len], self.peer_devices_list);
+    new_peer_devices_list[new_peer_devices_list.len - 1] = owned_devices;
+    allocator.free(self.peer_devices_list);
+    self.peer_devices_list = new_peer_devices_list;
 }
 
 pub fn trustsDevice(self: *const TrustStore, device: keys.Device.PublicKey) bool {
-    for (self.devices.list) |existing_device| {
-        if (std.mem.eql(u8, &existing_device.toBytes(), &device.toBytes())) return true;
+    for (self.our_devices.list) |our_device| {
+        if (std.mem.eql(u8, &our_device.toBytes(), &device.toBytes())) {
+            return true;
+        }
     }
-    return false;
+    for (self.peer_devices_list) |trusted_devices| {
+        for (trusted_devices.list) |trusted_device| {
+            if (std.mem.eql(u8, &trusted_device.toBytes(), &device.toBytes())) {
+                return true;
+            }
+        }
+    }
+}
+
+pub fn trustsUser(self: *const TrustStore, user: keys.User.PublicKey) !bool {
+    for (self.trusted_peer.list) |trusted_user| {
+        if (std.mem.eql(u8, &trusted_user.toBytes(), &user.toBytes())) {
+            return true;
+        }
+    }
 }
