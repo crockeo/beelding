@@ -9,12 +9,16 @@ const UserSignedList = @import("user_signed_list.zig").UserSignedList;
 pub const TrustedDevices = UserSignedList(keys.Device.PublicKey, "trusted-devices");
 pub const TrustedUsers = UserSignedList(keys.User.PublicKey, "trusted-users");
 
+// TODO: add locking around mutations, so this is safe cross-thread
+
 our_devices: TrustedDevices,
 peer_devices_list: []TrustedDevices,
 trusted_peers: TrustedUsers,
 user_encrypted: keys.UserEncrypted,
 user_public_key: keys.User.PublicKey,
 
+/// `create` is used to construct a `TrustStore` for the first time,
+/// when a user has not used `beelding` before.
 pub fn create(
     allocator: std.mem.Allocator,
     io: Io,
@@ -36,6 +40,36 @@ pub fn create(
         .user_encrypted = user_encrypted,
         .user_public_key = user.public_key,
     };
+}
+
+/// `join` is used to construct a `TrustStore` when one has previously used `beelding`,
+///  but not on the device that the current instance is running from.
+pub fn join(
+    allocator: std.mem.Allocator,
+    io: Io,
+    user_encrypted: keys.UserEncrypted,
+    passphrase: []const u8,
+) !TrustStore {
+    _ = allocator;
+    _ = io;
+    _ = user_encrypted;
+    _ = passphrase;
+    @panic("TODO");
+}
+
+/// `load` is used to construct a `TrustStore` from its serialized form on disk.
+/// This should be called when loading `beelding` on a device which
+/// has run `beelding` previously.
+pub fn load(allocator: std.mem.Allocator, reader: *Io.Reader) !TrustStore {
+    _ = allocator;
+    _ = reader;
+    @panic("TODO");
+}
+
+pub fn save(self: *const TrustStore, writer: *Io.Writer) !void {
+    _ = self;
+    _ = writer;
+    @panic("TODO");
 }
 
 pub fn deinit(
