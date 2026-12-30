@@ -19,6 +19,51 @@ pub fn UserSignedList(comptime T: type, comptime name: []const u8) type {
             return .sign(user, 0, &.{});
         }
 
+        pub fn load(allocator: std.mem.Allocator, reader: *Io.Reader) !Self {
+            var list_len_buf: [2]u8 = undefined;
+            try reader.readSliceAll(&list_len_buf);
+            const list_len = std.mem.readInt(u16, &list_len_buf, .big);
+
+            const list = try allocator.alloc(T, list_len);
+            errdefer allocator.free(list);
+            for (list) |*element| {
+                var element_bytes: [T.encoded_length]u8 = undefined;
+                try reader.readSliceAll(&element_bytes);
+                element.* = try T.fromBytes(element_bytes);
+            }
+
+            var signature_bytes: [keys.User.Signature.encoded_length]u8 = undefined;
+            try reader.readSliceAll(&signature_bytes);
+            const signature = try keys.User.Signature.fromBytes(signature_bytes);
+
+            var signer_bytes: [keys.User.PublicKey.encoded_length]u8 = undefined;
+            try reader.readSliceAll(&signer_bytes);
+            const signer = try keys.User.PublicKey.fromBytes(signer_bytes);
+
+            var version_bytes: [8]u8 = undefined;
+            try reader.readSliceAll(&version_bytes);
+            const version = std.mem.readInt(u64, &version_bytes, .big);
+
+            return .{
+                .list = list,
+                .signature = signature,
+                .signer = signer,
+                .version = version,
+            };
+        }
+
+        pub fn save(self: *const Self, writer: *Io.Writer) !void {
+            const list_len = std.math.cast(u16, self.list.len) orelse return error.ListTooLong;
+
+            try writer.writeInt(u16, list_len, .big);
+            for (self.list) |element| {
+                try writer.writeAll(&element.toBytes());
+            }
+            try writer.writeAll(&self.signature.toBytes());
+            try writer.writeAll(&self.signer.toBytes());
+            try writer.writeInt(u64, self.version, .big);
+        }
+
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
             allocator.free(self.list);
         }
