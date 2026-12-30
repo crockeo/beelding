@@ -15,7 +15,7 @@ pub fn UserSignedList(comptime T: type, comptime name: []const u8) type {
         signer: keys.User.PublicKey,
         version: usize,
 
-        pub fn empty(user: *const keys.User) Self {
+        pub fn empty(user: *const keys.User.KeyPair) Self {
             return .sign(user, 0, &.{});
         }
 
@@ -89,7 +89,7 @@ pub fn UserSignedList(comptime T: type, comptime name: []const u8) type {
             new_list[new_list.len - 1] = new_element;
 
             const old_list = self.list;
-            self.* = try .sign(user, self.version + 1, new_list);
+            self.* = .sign(user, self.version + 1, new_list);
             allocator.free(old_list);
         }
 
@@ -120,7 +120,7 @@ pub fn UserSignedList(comptime T: type, comptime name: []const u8) type {
             }
 
             const old_list = self.list;
-            self.* = try .sign(user, self.version + 1, new_list);
+            self.* = .sign(user, self.version + 1, new_list);
             allocator.free(old_list);
         }
     };
