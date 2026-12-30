@@ -1,3 +1,4 @@
+const builtin = @import("builtin");
 const std = @import("std");
 const Io = std.Io;
 const argon2 = std.crypto.pwhash.argon2;
@@ -64,7 +65,8 @@ pub const UserEncrypted = extern struct {
         salt: []const u8,
     ) ![Passphrase.key_length]u8 {
         var key: [Passphrase.key_length]u8 = undefined;
-        try argon2.kdf(allocator, &key, passphrase, salt, .moderate_2id, .argon2id, io);
+        const params: argon2.Params = if (builtin.is_test) .{ .t = 1, .m = 8, .p = 1 } else .moderate_2id;
+        try argon2.kdf(allocator, &key, passphrase, salt, params, .argon2id, io);
         return key;
     }
 };
