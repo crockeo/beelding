@@ -7,10 +7,10 @@ const Timestamp = std.Io.Timestamp;
 
 const Announcement = @import("Announcement.zig");
 const Discovery = @import("interfaces/Discovery.zig");
-const Profile = @import("Profile.zig");
 const Storage = @import("interfaces/Storage.zig");
 const Sync = @import("Sync.zig");
 const Transport = @import("interfaces/Transport.zig");
+const TrustStore = @import("TrustStore.zig");
 const with_timeout = @import("timeout.zig").with_timeout;
 
 pub const Durations = struct {
@@ -23,7 +23,7 @@ pub const Durations = struct {
 
 pub const Options = struct {
     durations: Durations = .{},
-    profile: Profile,
+    trust_store: TrustStore,
     storage: *Storage,
     discoveries: []const *Discovery = &.{},
     sync: Sync.Options = .{},
@@ -67,7 +67,7 @@ pub fn init(allocator: std.mem.Allocator, io: Io, options: Options) !*Node {
         .allocator = allocator,
         .context = .{
             .allocator = allocator,
-            .profile = options.profile,
+            .trust_store = options.trust_store,
             .storage = options.storage,
         },
         .discoveries = discoveries,
@@ -202,13 +202,15 @@ fn announce(self: *Node, discovery: *Discovery) !void {
         }
     }
 
-    const key_pair = self.context.profile.key_pair;
-    const announcement = Announcement{
-        .public_key = key_pair.public_key,
-        .announced_at = .now(self.io, .real),
-        .transports = definitions.items,
-    };
-    try discovery.announce(self.io, try announcement.encode(arena_allocator, self.io, key_pair));
+    _ = discovery;
+    @panic("TODO");
+    // const key_pair = self.context.trust_store.key_pair;
+    // const announcement = Announcement{
+    //     .public_key = key_pair.public_key,
+    //     .announced_at = .now(self.io, .real),
+    //     .transports = definitions.items,
+    // };
+    // try discovery.announce(self.io, try announcement.encode(arena_allocator, self.io, key_pair));
 }
 
 fn receive_loop(self: *Node, discovery: *Discovery) Io.Cancelable!void {
@@ -267,20 +269,23 @@ fn receive(self: *Node, discovery: *Discovery) !void {
 }
 
 fn is_eligible(self: *const Node, announcement: Announcement) bool {
-    const profile = self.context.profile;
-    const key = announcement.public_key.toBytes();
-    if (std.mem.eql(u8, &key, &profile.key_pair.public_key.toBytes())) {
-        return false;
-    }
+    _ = self;
+    _ = announcement;
+    @panic("TODO");
+    // const trust_store = self.context.trust_store;
+    // const key = announcement.public_key.toBytes();
+    // if (std.mem.eql(u8, &key, &trust_store.key_pair.public_key.toBytes())) {
+    //     return false;
+    // }
 
-    if (!profile.trusts(announcement.public_key)) {
-        return false;
-    }
+    // if (!trust_store.trusts(announcement.public_key)) {
+    //     return false;
+    // }
 
-    for (self.transports) |transport| {
-        if (find_definition(transport, announcement) != null) return true;
-    }
-    return false;
+    // for (self.transports) |transport| {
+    //     if (find_definition(transport, announcement) != null) return true;
+    // }
+    // return false;
 }
 
 fn peer_loop(self: *Node, key: [Ed25519.PublicKey.encoded_length]u8) Io.Cancelable!void {

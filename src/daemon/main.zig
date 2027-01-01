@@ -9,8 +9,7 @@ pub const std_options_debug_io = @import("debug_io.zig").debug_io;
 
 const Config = struct {
     database_path: []const u8,
-    private_key_path: []const u8,
-    trusted_public_keys: []const []const u8,
+    trust_store_path: []const u8,
     tcp_address: []const u8,
     udp: struct {
         address: []const u8,
@@ -35,14 +34,6 @@ pub fn main(init: std.process.Init) !void {
         var file = try Io.Dir.cwd().openFile(init.io, config_path, .{});
         defer file.close(init.io);
         break :blk try Config.load(arena, init.io, &file);
-    };
-
-    const trusted_public_keys = blk: {
-        const trusted_public_keys = try arena.alloc(std.crypto.sign.Ed25519.PublicKey, config.trusted_public_keys.len);
-        for (0.., config.trusted_public_keys) |i, trusted_public_key| {
-            trusted_public_keys[i] = try parsePublicKey(trusted_public_key);
-        }
-        break :blk trusted_public_keys;
     };
 
     // Discovery
@@ -83,12 +74,20 @@ pub fn main(init: std.process.Init) !void {
     defer uds_transport.deinit(init.io);
 
     // ...putting it all together
-    const profile = try beelding.Profile.load(init.io, config.private_key_path, trusted_public_keys);
+    const trust_store = blk: {
+        var file = try Io.Dir.cwd().openFile(init.io, config.trust_store_path, .{});
+        defer file.close(init.io);
+
+        var read_buf: [8192]u8 = undefined;
+        var reader = file.reader(init.io, &read_buf);
+
+        break :blk try beelding.TrustStore.load(init.gpa, &reader.interface);
+    };
     const node = try beelding.Node.init(init.gpa, init.io, .{
         .discoveries = &.{&udp_discovery.interface},
-        .profile = profile,
         .storage = &sqlite_storage.interface,
         .transports = &.{ &tcp_transport.interface, &uds_transport.interface },
+        .trust_store = trust_store,
     });
     defer node.deinit();
 

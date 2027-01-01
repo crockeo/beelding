@@ -12,6 +12,8 @@ pub const TrustedUsers = UserSignedList(keys.User.PublicKey, "trusted-users");
 const FORMAT_VERSION: u8 = 1;
 
 // TODO: add locking around mutations, so this is safe cross-thread
+// TODO: include the current device's key pair somewhere in here
+// TODO: make it so you can declare in Nix + load, instead of building it up imperatively
 
 our_devices: TrustedDevices,
 peer_devices_list: []TrustedDevices,

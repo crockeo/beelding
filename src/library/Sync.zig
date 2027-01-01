@@ -4,9 +4,9 @@ const std = @import("std");
 const Ed25519 = std.crypto.sign.Ed25519;
 const Io = std.Io;
 
-const Profile = @import("Profile.zig");
 const Storage = @import("interfaces/Storage.zig");
 const Transport = @import("interfaces/Transport.zig");
+const TrustStore = @import("TrustStore.zig");
 const UUID = @import("UUID.zig");
 const with_timeout = @import("timeout.zig").with_timeout;
 
@@ -15,6 +15,8 @@ const MAX_HANDSHAKE_FRAME_SIZE = 4096;
 const POSITION_KEY_PREFIX = "beelding/sync/position/";
 const SIGNATURE_WIDTH = 2 * Ed25519.Signature.encoded_length;
 const STORAGE_ID_KEY = "beelding/sync/storage_id";
+
+// TODO: redo this around the new TrustStore model
 
 pub const Options = struct {
     batch_blocks: usize = 100,
@@ -25,7 +27,7 @@ pub const Options = struct {
 
 pub const Context = struct {
     allocator: std.mem.Allocator,
-    profile: Profile,
+    trust_store: TrustStore,
     storage: *Storage,
 };
 
@@ -265,45 +267,52 @@ const Handshake = struct {
 
         const their_hello = try read_frame(arena, connection, .limited(MAX_HANDSHAKE_FRAME_SIZE));
         const hello = try std.json.parseFromSliceLeaky(Hello, arena, their_hello, .{ .ignore_unknown_fields = true });
-        try check_peer(context.profile, hello.public_key, expected_peer);
+        try check_peer(context.trust_store, hello.public_key, expected_peer);
 
-        var session = Session{
-            .connection = connection,
-            .hellos = switch (role) {
-                .dialer => hash_hellos(our_hello, their_hello),
-                .accepter => hash_hellos(their_hello, our_hello),
-            },
-            .key_pair = context.profile.key_pair,
-            .peer = .{ .public_key = hello.public_key, .storage_id = hello.storage_id },
-            .role = role,
-        };
+        _ = role;
+        // TODO: TrustStore doesn't actually include the current device's public key.
+        @panic("TODO");
+        // var session = Session{
+        //     .connection = connection,
+        //     .hellos = switch (role) {
+        //         .dialer => hash_hellos(our_hello, their_hello),
+        //         .accepter => hash_hellos(their_hello, our_hello),
+        //     },
+        //     .key_pair = context.trust_store.key_pair,
+        //     .peer = .{ .public_key = hello.public_key, .storage_id = hello.storage_id },
+        //     .role = role,
+        // };
 
-        const our_position = blk: {
-            const transaction = try context.storage.begin(io, .read);
-            defer transaction.deinit(io);
-            break :blk try load_position(arena, io, transaction, session.peer);
-        };
-        try write_frame(connection, try session.encode(arena, io, our_position));
+        // const our_position = blk: {
+        //     const transaction = try context.storage.begin(io, .read);
+        //     defer transaction.deinit(io);
+        //     break :blk try load_position(arena, io, transaction, session.peer);
+        // };
+        // try write_frame(connection, try session.encode(arena, io, our_position));
 
-        const their_position = try read_frame(arena, connection, .limited(MAX_HANDSHAKE_FRAME_SIZE));
-        return .{
-            .position = try session.decode_leaky(Position, arena, their_position),
-            .session = session,
-        };
+        // const their_position = try read_frame(arena, connection, .limited(MAX_HANDSHAKE_FRAME_SIZE));
+        // return .{
+        //     .position = try session.decode_leaky(Position, arena, their_position),
+        //     .session = session,
+        // };
     }
 
     fn create_hello(arena: std.mem.Allocator, io: Io, context: Context) ![]const u8 {
-        var hello = Hello{
-            .public_key = context.profile.key_pair.public_key,
-            .storage_id = try load_storage_id(io, context),
-            .challenge = undefined,
-        };
-        try io.randomSecure(&hello.challenge);
-        return try std.json.Stringify.valueAlloc(arena, hello, .{});
+        _ = arena;
+        _ = io;
+        _ = context;
+        @panic("TODO");
+        // var hello = Hello{
+        //     .public_key = context.trust_store.key_pair.public_key,
+        //     .storage_id = try load_storage_id(io, context),
+        //     .challenge = undefined,
+        // };
+        // try io.randomSecure(&hello.challenge);
+        // return try std.json.Stringify.valueAlloc(arena, hello, .{});
     }
 
     fn check_peer(
-        profile: Profile,
+        profile: TrustStore,
         public_key: Ed25519.PublicKey,
         expected_peer: ?Ed25519.PublicKey,
     ) !void {
@@ -312,7 +321,7 @@ const Handshake = struct {
                 return error.UnexpectedPeer;
             }
         }
-        if (!profile.trusts(public_key)) {
+        if (!profile.trustsDevice(public_key)) {
             return error.UntrustedPeer;
         }
     }
