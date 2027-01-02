@@ -74,7 +74,7 @@ pub fn main(init: std.process.Init) !void {
     defer uds_transport.deinit(init.io);
 
     // ...putting it all together
-    const trust_store = blk: {
+    var trust_store = blk: {
         var file = try Io.Dir.cwd().openFile(init.io, config.trust_store_path, .{});
         defer file.close(init.io);
 
@@ -83,11 +83,13 @@ pub fn main(init: std.process.Init) !void {
 
         break :blk try beelding.TrustStore.load(init.gpa, &reader.interface);
     };
+    defer trust_store.deinit(init.gpa);
+
     const node = try beelding.Node.init(init.gpa, init.io, .{
         .discoveries = &.{&udp_discovery.interface},
         .storage = &sqlite_storage.interface,
         .transports = &.{ &tcp_transport.interface, &uds_transport.interface },
-        .trust_store = trust_store,
+        .trust_store = &trust_store,
     });
     defer node.deinit();
 

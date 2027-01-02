@@ -23,7 +23,7 @@ pub const Durations = struct {
 
 pub const Options = struct {
     durations: Durations = .{},
-    trust_store: TrustStore,
+    trust_store: *TrustStore,
     storage: *Storage,
     discoveries: []const *Discovery = &.{},
     sync: Sync.Options = .{},

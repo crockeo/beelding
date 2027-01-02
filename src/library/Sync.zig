@@ -27,7 +27,7 @@ pub const Options = struct {
 
 pub const Context = struct {
     allocator: std.mem.Allocator,
-    trust_store: TrustStore,
+    trust_store: *TrustStore,
     storage: *Storage,
 };
 
@@ -267,7 +267,7 @@ const Handshake = struct {
 
         const their_hello = try read_frame(arena, connection, .limited(MAX_HANDSHAKE_FRAME_SIZE));
         const hello = try std.json.parseFromSliceLeaky(Hello, arena, their_hello, .{ .ignore_unknown_fields = true });
-        try check_peer(context.trust_store, hello.public_key, expected_peer);
+        try check_peer(io, context.trust_store, hello.public_key, expected_peer);
 
         _ = role;
         // TODO: TrustStore doesn't actually include the current device's public key.
@@ -312,7 +312,8 @@ const Handshake = struct {
     }
 
     fn check_peer(
-        profile: TrustStore,
+        io: Io,
+        profile: *TrustStore,
         public_key: Ed25519.PublicKey,
         expected_peer: ?Ed25519.PublicKey,
     ) !void {
@@ -321,7 +322,7 @@ const Handshake = struct {
                 return error.UnexpectedPeer;
             }
         }
-        if (!profile.trustsDevice(public_key)) {
+        if (!try profile.trustsDevice(io, public_key)) {
             return error.UntrustedPeer;
         }
     }
