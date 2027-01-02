@@ -1,6 +1,5 @@
 const std = @import("std");
 const Io = std.Io;
-const MlKem768X25519 = std.crypto.kem.hybrid.MlKem768X25519;
 const Sha3_256 = std.crypto.hash.sha3.Sha3_256;
 
 const keys = @import("keys.zig");
@@ -31,7 +30,7 @@ pub fn sync(
 
     const handshake = try Handshake.run(allocator, io, trust_store, reader, writer);
 
-    // var key_pair = try MlKem768X25519.KeyPair.generate(io);
+    // var key_pair = try keys.Transmission.KeyPair.generate(io);
     // defer std.crypto.secureZero(u8, std.mem.asBytes(&key_pair));
 
     // // key_pair.public_key.encaps(io: Io)
@@ -47,7 +46,7 @@ pub fn sync(
 
 const SecretExchange = struct {
     exchange_hash: [32]u8,
-    shared_secret: [MlKem768X25519.EncapsulatedSecret.shared_length]u8,
+    shared_secret: [keys.Transmission.EncapsulatedSecret.shared_length]u8,
 
     fn run(io: Io, side: Side, reader: *Io.Reader, writer: *Io.Writer) !SecretExchange {
         // TODO: it would be nice if there were a reader/writer pair that actually tracked the hash as it ran,
@@ -55,7 +54,7 @@ const SecretExchange = struct {
         var hasher = Sha3_256.init(.{});
         const shared_secret = blk: switch (side) {
             .initiator => {
-                var key_pair = try MlKem768X25519.KeyPair.generate(io);
+                var key_pair = try keys.Transmission.KeyPair.generate(io);
                 defer std.crypto.secureZero(u8, std.mem.asBytes(&key_pair));
 
                 const public_key_buf = key_pair.public_key.toBytes();
@@ -63,18 +62,18 @@ const SecretExchange = struct {
                 try writer.writeAll(&public_key_buf);
                 try writer.flush();
 
-                var ciphertext: [MlKem768X25519.EncapsulatedSecret.ciphertext_length]u8 = undefined;
+                var ciphertext: [keys.Transmission.EncapsulatedSecret.ciphertext_length]u8 = undefined;
                 try reader.readSliceAll(&ciphertext);
                 hasher.update(&ciphertext);
 
                 break :blk try key_pair.secret_key.decaps(&ciphertext);
             },
             .responder => {
-                var public_key_buf: [MlKem768X25519.PublicKey.encoded_length]u8 = undefined;
+                var public_key_buf: [keys.Transmission.PublicKey.encoded_length]u8 = undefined;
                 try reader.readSliceAll(&public_key_buf);
                 hasher.update(&public_key_buf);
 
-                const public_key = MlKem768X25519.PublicKey.fromBytes(&public_key_buf);
+                const public_key = keys.Transmission.PublicKey.fromBytes(&public_key_buf);
 
                 var encapsulated_secret = try public_key.encaps(io);
                 defer std.crypto.secureZero(std.mem.asBytes(&encapsulated_secret));

@@ -14,6 +14,10 @@ pub const Passphrase = std.crypto.aead.chacha_poly.XChaCha20Poly1305;
 /// to encrypt segments of data at rest.
 pub const Space = std.crypto.aead.chacha_poly.XChaCha20Poly1305;
 
+/// Used for encrypting transmission over the wire
+/// when syncing data between machines.
+pub const Transmission = std.crypto.kem.hybrid.MlKem768X25519;
+
 /// Represent the owner of one or more devices.
 pub const User = std.crypto.sign.mldsa.MLDSA65;
 
