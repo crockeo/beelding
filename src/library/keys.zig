@@ -3,15 +3,24 @@ const std = @import("std");
 const Io = std.Io;
 const argon2 = std.crypto.pwhash.argon2;
 
+/// Represents an individual device.
 pub const Device = std.crypto.sign.Ed25519;
+
+/// The passphrase used to encrypt `User` -> `UserEncrypted`,
+/// and decrypt `UserEncrypted` -> `User`.
 pub const Passphrase = std.crypto.aead.chacha_poly.XChaCha20Poly1305;
+
+/// Currently unused. Will eventually be used
+/// to encrypt segments of data at rest.
 pub const Space = std.crypto.aead.chacha_poly.XChaCha20Poly1305;
+
+/// Represent the owner of one or more devices.
 pub const User = std.crypto.sign.mldsa.MLDSA65;
 
+/// Represents a `User`, but encrypted using a `Passphrase`.
 pub const UserEncrypted = extern struct {
     const CONTEXT = "beelding/encrypted-user/v1";
 
-    public_key: [User.PublicKey.encoded_length]u8,
     salt: [16]u8,
     nonce: [Passphrase.nonce_length]u8,
     tag: [Passphrase.tag_length]u8,
@@ -24,17 +33,16 @@ pub const UserEncrypted = extern struct {
         passphrase: []const u8,
     ) !UserEncrypted {
         var self: UserEncrypted = undefined;
-        self.public_key = user.public_key.toBytes();
         io.random(&self.salt);
         io.random(&self.nonce);
 
-        var key = try derive_key(allocator, io, passphrase, &self.salt);
+        var key = try deriveKey(allocator, io, passphrase, &self.salt);
         defer std.crypto.secureZero(u8, &key);
 
         var plaintext = user.secret_key.toBytes();
         defer std.crypto.secureZero(u8, &plaintext);
 
-        Passphrase.encrypt(&self.ciphertext, &self.tag, &plaintext, CONTEXT ++ self.public_key, self.nonce, key);
+        Passphrase.encrypt(&self.ciphertext, &self.tag, &plaintext, CONTEXT, self.nonce, key);
         return self;
     }
 
@@ -44,21 +52,17 @@ pub const UserEncrypted = extern struct {
         io: Io,
         passphrase: []const u8,
     ) !User.KeyPair {
-        var key = try derive_key(allocator, io, passphrase, &self.salt);
+        var key = try deriveKey(allocator, io, passphrase, &self.salt);
         defer std.crypto.secureZero(u8, &key);
 
         var plaintext: [User.SecretKey.encoded_length]u8 = undefined;
         defer std.crypto.secureZero(u8, &plaintext);
 
-        try Passphrase.decrypt(&plaintext, &self.ciphertext, self.tag, CONTEXT ++ self.public_key, self.nonce, key);
+        try Passphrase.decrypt(&plaintext, &self.ciphertext, self.tag, CONTEXT, self.nonce, key);
         return try User.KeyPair.fromSecretKey(try User.SecretKey.fromBytes(plaintext));
     }
 
-    pub fn publicKey(self: *const UserEncrypted) !User.PublicKey {
-        return try User.PublicKey.fromBytes(self.public_key);
-    }
-
-    fn derive_key(
+    fn deriveKey(
         allocator: std.mem.Allocator,
         io: Io,
         passphrase: []const u8,
