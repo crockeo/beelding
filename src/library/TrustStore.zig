@@ -11,9 +11,9 @@ pub const TrustedUsers = UserSignedList(keys.User.PublicKey, "trusted-users");
 
 const FORMAT_VERSION: u8 = 1;
 
-// TODO: include the current device's key pair somewhere in here
 // TODO: make it so you can declare in Nix + load, instead of building it up imperatively
 
+device_key: keys.Device.KeyPair,
 mutex: Io.Mutex,
 our_devices: TrustedDevices,
 peer_devices_list: []TrustedDevices,
@@ -26,7 +26,7 @@ pub fn create(
     allocator: std.mem.Allocator,
     io: Io,
     passphrase: []const u8,
-    device_key: keys.Device.PublicKey,
+    device_key: keys.Device.KeyPair,
 ) !TrustStore {
     var user = keys.User.KeyPair.generate(io);
     defer std.crypto.secureZero(u8, std.mem.asBytes(&user));
@@ -34,9 +34,10 @@ pub fn create(
     const user_encrypted = try keys.UserEncrypted.encrypt(allocator, io, user, passphrase);
 
     var our_devices = TrustedDevices.empty(&user);
-    try our_devices.append(allocator, &user, device_key);
+    try our_devices.append(allocator, &user, device_key.public_key);
 
     return .{
+        .device_key = device_key,
         .mutex = .init,
         .our_devices = our_devices,
         .peer_devices_list = &.{},
@@ -67,6 +68,10 @@ pub fn load(allocator: std.mem.Allocator, reader: *Io.Reader) !TrustStore {
     var format_version_buf: [1]u8 = undefined;
     try reader.readSliceAll(&format_version_buf);
     if (format_version_buf[0] != FORMAT_VERSION) return error.UnsupportedFormatVersion;
+
+    var device_key_bytes: [keys.Device.SecretKey.encoded_length]u8 = undefined;
+    try reader.readSliceAll(&device_key_bytes);
+    const device_key = try keys.Device.KeyPair.fromSecretKey(try .fromBytes(device_key_bytes));
 
     var our_devices = try TrustedDevices.load(allocator, reader);
     errdefer our_devices.deinit(allocator);
@@ -102,6 +107,7 @@ pub fn load(allocator: std.mem.Allocator, reader: *Io.Reader) !TrustStore {
     }
 
     return .{
+        .device_key = device_key,
         .mutex = .init,
         .our_devices = our_devices,
         .peer_devices_list = peer_devices_list,
@@ -117,6 +123,7 @@ pub fn save(self: *TrustStore, io: Io, writer: *Io.Writer) !void {
     const devices_list_len = std.math.cast(u16, self.peer_devices_list.len) orelse return error.TooManyPeers;
 
     try writer.writeByte(FORMAT_VERSION);
+    try writer.writeAll(&self.device_key.secret_key.toBytes());
     try self.our_devices.save(writer);
     try writer.writeInt(u16, devices_list_len, .big);
     for (self.peer_devices_list) |*devices| {
@@ -319,6 +326,7 @@ fn testStoreWithoutPassphrase(
     var user_encrypted: keys.UserEncrypted = undefined;
     user_encrypted.public_key = user.public_key.toBytes();
     return .{
+        .device_key = .generate(std.testing.io),
         .mutex = .init,
         .our_devices = .sign(user, 0, &.{}),
         .peer_devices_list = &.{},
@@ -350,12 +358,12 @@ fn expectLoadError(expected: anyerror, store: *TrustStore) !void {
 test "create trusts only the initial device" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const device = testDevice();
+    const device = keys.Device.KeyPair.generate(io);
 
     var store = try TrustStore.create(allocator, io, TEST_PASSPHRASE, device);
     defer store.deinit(allocator);
 
-    try std.testing.expect(try store.trustsDevice(io, device));
+    try std.testing.expect(try store.trustsDevice(io, device.public_key));
     try std.testing.expect(!try store.trustsDevice(io, testDevice()));
     try std.testing.expect(!try store.trustsUser(io, keys.User.KeyPair.generate(io).public_key));
     try std.testing.expectEqual(0, store.peer_devices_list.len);
@@ -369,7 +377,7 @@ test "create trusts only the initial device" {
 test "addOurDevice and removeOurDevice update a signed device list" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const first = testDevice();
+    const first = keys.Device.KeyPair.generate(io);
     const second = testDevice();
 
     var store = try TrustStore.create(allocator, io, TEST_PASSPHRASE, first);
@@ -377,14 +385,14 @@ test "addOurDevice and removeOurDevice update a signed device list" {
     const created_version = store.our_devices.version;
 
     try store.addOurDevice(allocator, io, TEST_PASSPHRASE, second);
-    try std.testing.expect(try store.trustsDevice(io, first));
+    try std.testing.expect(try store.trustsDevice(io, first.public_key));
     try std.testing.expect(try store.trustsDevice(io, second));
     try std.testing.expect(store.our_devices.version > created_version);
     try store.our_devices.verify(&.{try store.user_encrypted.publicKey()});
     const added_version = store.our_devices.version;
 
-    try store.removeOurDevice(allocator, io, TEST_PASSPHRASE, first);
-    try std.testing.expect(!try store.trustsDevice(io, first));
+    try store.removeOurDevice(allocator, io, TEST_PASSPHRASE, first.public_key);
+    try std.testing.expect(!try store.trustsDevice(io, first.public_key));
     try std.testing.expect(try store.trustsDevice(io, second));
     try std.testing.expect(store.our_devices.version > added_version);
     try store.our_devices.verify(&.{try store.user_encrypted.publicKey()});
@@ -393,7 +401,7 @@ test "addOurDevice and removeOurDevice update a signed device list" {
 test "a wrong passphrase cannot change trust" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const device = testDevice();
+    const device = keys.Device.KeyPair.generate(io);
     const other_device = testDevice();
     const peer = keys.User.KeyPair.generate(io).public_key;
     const other_peer = keys.User.KeyPair.generate(io).public_key;
@@ -405,11 +413,11 @@ test "a wrong passphrase cannot change trust" {
     const wrong = "incorrect horse battery staple";
     const expected = error.AuthenticationFailed;
     try std.testing.expectError(expected, store.addOurDevice(allocator, io, wrong, other_device));
-    try std.testing.expectError(expected, store.removeOurDevice(allocator, io, wrong, device));
+    try std.testing.expectError(expected, store.removeOurDevice(allocator, io, wrong, device.public_key));
     try std.testing.expectError(expected, store.addTrustedPeer(allocator, io, wrong, other_peer));
     try std.testing.expectError(expected, store.removeTrustedPeer(allocator, io, wrong, peer));
 
-    try std.testing.expect(try store.trustsDevice(io, device));
+    try std.testing.expect(try store.trustsDevice(io, device.public_key));
     try std.testing.expect(!try store.trustsDevice(io, other_device));
     try std.testing.expect(try store.trustsUser(io, peer));
     try std.testing.expect(!try store.trustsUser(io, other_peer));
@@ -418,7 +426,7 @@ test "a wrong passphrase cannot change trust" {
 test "removeTrustedPeer revokes only that peer and their devices" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const our_device = testDevice();
+    const our_device = keys.Device.KeyPair.generate(io);
     const kept_device = testDevice();
     const revoked_device = testDevice();
     const kept = keys.User.KeyPair.generate(io);
@@ -441,7 +449,7 @@ test "removeTrustedPeer revokes only that peer and their devices" {
     try std.testing.expect(!try store.trustsDevice(io, revoked_device));
     try std.testing.expect(try store.trustsUser(io, kept.public_key));
     try std.testing.expect(try store.trustsDevice(io, kept_device));
-    try std.testing.expect(try store.trustsDevice(io, our_device));
+    try std.testing.expect(try store.trustsDevice(io, our_device.public_key));
     try store.trusted_peers.verify(&.{try store.user_encrypted.publicKey()});
 
     try std.testing.expectError(error.UntrustedUser, store.updateTrustedDevices(allocator, io, revoked_devices));
@@ -603,7 +611,7 @@ test "updateTrustedDevices does not leak when allocation fails" {
 test "save and load round trip a store" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const our_device = testDevice();
+    const our_device = keys.Device.KeyPair.generate(io);
     const alice = keys.User.KeyPair.generate(io);
     const bob = keys.User.KeyPair.generate(io);
     const alice_devices = [_]keys.Device.PublicKey{ testDevice(), testDevice() };
@@ -623,7 +631,7 @@ test "save and load round trip a store" {
     defer loaded.deinit(allocator);
 
     try std.testing.expectEqual(0, reader.bufferedLen());
-    try std.testing.expect(try loaded.trustsDevice(io, our_device));
+    try std.testing.expect(try loaded.trustsDevice(io, our_device.public_key));
     for (alice_devices) |device| try std.testing.expect(try loaded.trustsDevice(io, device));
     try std.testing.expect(try loaded.trustsDevice(io, bob_device));
     try std.testing.expect(!try loaded.trustsDevice(io, testDevice()));
