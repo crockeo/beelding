@@ -32,18 +32,17 @@ pub const TrustedPeers = struct {
     signature: keys.User.Signature,
 };
 
-    /// The key of the current device.
-    device_key: keys.Device.KeyPair,
+/// The key of the current device.
+device_key: keys.Device.KeyPair,
 
-    /// The public key of the user which owns this device.
-    user_key: keys.User.PublicKey,
+/// The public key of the user which owns this device.
+user_key: keys.User.PublicKey,
 
-    /// The list of our devices, which we trust.
-    /// This is signed by our secret key.
-    trusted_devices: ?TrustedDevices,
+/// The list of our devices, which we trust.
+/// This is signed by our secret key.
+trusted_devices: ?TrustedDevices,
 
-    /// The list of peers that we trust.
-    /// Each peer is signed by our secret key.
-    /// Their device list is signed by their secret key.
-    trusted_peers: ?TrustedPeers,
-};
+/// The list of peers that we trust.
+/// Each peer is signed by our secret key.
+/// Their device list is signed by their secret key.
+trusted_peers: ?TrustedPeers,
